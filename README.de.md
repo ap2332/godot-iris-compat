@@ -6,9 +6,9 @@
 
 [0.14.0 · Statische Beleuchtung](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Teilmenge der Iris-Vollbildnachbearbeitung für Godot 4.5.1 Forward+ / Vulkan. Kein vollständiges Iris.
+Dieses Projekt unterstützt einen Teil der Iris-Vollbildnachbearbeitung für Godot 4.5.1 Forward+ / Vulkan. Es ist kein vollständiger Iris-Ersatz.
 
-Lege das Repository in res://iris/ ab und lade wie im Beispiel nur vertrauenswürdige ZIP-Dateien.
+Lege das Repository in `res://iris/` ab. Lade ausschließlich vertrauenswürdige ZIP-Dateien. Verwende dazu das folgende Beispiel.
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

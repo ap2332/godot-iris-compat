@@ -6,9 +6,9 @@
 
 [0.14.0 · 静态光照传播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-在 Godot 4.5.1 Forward+ / Vulkan 中运行部分 Iris 全屏后处理，并非完整的 Iris。
+本项目支持在 Godot 4.5.1 Forward+ / Vulkan 中运行部分 Iris 全屏后处理功能，但不支持完整的 Iris。
 
-将本仓库放入 res://iris/，参考下方示例加载可信的 ZIP。
+将本仓库放入 `res://iris/`。仅加载可信来源的 ZIP 文件。请参考以下示例。
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

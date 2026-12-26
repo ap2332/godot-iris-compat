@@ -6,9 +6,9 @@
 
 [0.14.0 · Éclairage statique](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Sous-ensemble du post-traitement plein écran Iris pour Godot 4.5.1 Forward+ / Vulkan. Compatibilité partielle.
+Ce projet prend en charge une partie du post-traitement plein écran d’Iris pour Godot 4.5.1 Forward+ / Vulkan. La compatibilité reste partielle.
 
-Placez le dépôt dans res://iris/ et ne chargez que des ZIP fiables comme dans l’exemple.
+Placez le dépôt dans `res://iris/`. Chargez uniquement des archives ZIP de confiance. Utilisez l’exemple ci-dessous.
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

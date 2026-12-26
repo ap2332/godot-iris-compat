@@ -6,9 +6,9 @@
 
 [0.14.0 · Статическое освещение](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Частичная поддержка полноэкранной постобработки Iris в Godot 4.5.1 Forward+ / Vulkan.
+Проект поддерживает часть полноэкранной постобработки Iris в Godot 4.5.1 Forward+ / Vulkan. Полной совместимости с Iris нет.
 
-Поместите репозиторий в res://iris/ и загружайте только проверенные ZIP по примеру ниже.
+Поместите репозиторий в `res://iris/`. Загружайте только ZIP-архивы из доверенных источников. Используйте пример ниже.
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

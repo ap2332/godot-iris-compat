@@ -6,9 +6,9 @@
 
 [0.14.0 · Iluminação estática](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Subconjunto do pós-processamento de tela inteira do Iris para Godot 4.5.1 Forward+ / Vulkan. Compatibilidade parcial.
+Este projeto oferece suporte a parte do pós-processamento em tela inteira do Iris no Godot 4.5.1 Forward+ / Vulkan. A compatibilidade é parcial.
 
-Coloque o repositório em res://iris/ e carregue apenas arquivos ZIP confiáveis conforme o exemplo.
+Coloque o repositório em `res://iris/`. Carregue apenas arquivos ZIP confiáveis. Use o exemplo a seguir.
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

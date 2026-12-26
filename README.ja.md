@@ -6,9 +6,9 @@
 
 [0.14.0 · 静的な光の伝播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Godot 4.5.1 Forward+ / Vulkan で Iris の全画面ポスト処理の一部を実行します。完全互換ではありません。
+このプロジェクトは Godot 4.5.1 Forward+ / Vulkan で Iris の全画面ポスト処理の一部を実行します。完全互換ではありません。
 
-リポジトリを res://iris/ に置き、下の例のように信頼できる ZIP のみを読み込んでください。
+リポジトリを `res://iris/` に配置してください。信頼できる ZIP ファイルだけを読み込んでください。以下の例を参考にしてください。
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 

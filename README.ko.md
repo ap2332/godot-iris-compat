@@ -6,9 +6,9 @@
 
 [0.14.0 · 정적 조명](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
-Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부만 지원합니다.
+이 프로젝트는 Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부를 지원합니다. 완전한 호환성을 제공하지는 않습니다.
 
-저장소를 res://iris/에 두고 아래 예제처럼 신뢰하는 ZIP만 불러오세요.
+저장소를 `res://iris/`에 배치하세요. 신뢰할 수 있는 ZIP 파일만 불러오세요. 다음 예제를 참조하세요.
 
 Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
 
