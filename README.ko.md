@@ -6,12 +6,14 @@ Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부만 �
 
 저장소를 res://iris/에 두고 아래 예제처럼 신뢰하는 ZIP만 불러오세요.
 
+Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
+
 ```gdscript
 var fx := preload("res://iris/effect.gd").new()
 
 func _ready():
     var compositor := Compositor.new()
-    compositor.compositor_effects = [fx]
+    compositor.compositor_effects = fx.with_opaque_depth()
     $WorldEnvironment.compositor = compositor
     fx.loaded.connect(func(message, ok): print(ok, ": ", message))
     fx.load_zip("res://example.zip")

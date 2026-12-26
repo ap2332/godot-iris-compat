@@ -6,6 +6,8 @@ var archive := ZIPReader.new()
 var remaining := 0
 var expanded := 0
 var directory := ""
+var supplied := {}
+var blocks := {}
 var inputs := {}
 var outputs := {}
 var final_input := -1
@@ -13,6 +15,7 @@ var final_input := -1
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
 	files.clear()
+	blocks.clear()
 	inputs.clear()
 	outputs.clear()
 	remaining = 4 * 1024 * 1024
@@ -39,6 +42,10 @@ func read_passes(dimension: int) -> Dictionary:
 		var name := directory + stage + ".fsh"
 		if not files.has(name): continue
 		var text := expand(name, [])
+		if error == "":
+			var pp := preload("preprocess.gd").new()
+			text = pp.run(text)
+			error = pp.error
 		if error == "": passes[stage] = translate(text, stage)
 		if error != "": return fail(name + ": " + error)
 	if passes.is_empty(): return fail("No matching fullscreen pass in " + directory)
@@ -50,8 +57,7 @@ func fail(message: String) -> Dictionary:
 
 func expand(path: String, stack: Array) -> String:
 	if stack.size() >= 32 or path in stack or not files.has(path):
-		error = "Missing or recursive include: " + path
-		return ""
+		return "#error Missing or recursive include: " + path + "\n"
 	if files[path] == null:
 		var bytes := archive.read_file(path)
 		remaining -= bytes.size()
@@ -66,7 +72,7 @@ func expand(path: String, stack: Array) -> String:
 	var result := ""
 	for line in files[path].split("\n"):
 		var s: String = line.strip_edges()
-		if s.begins_with("#include"):
+		if s.begins_with("#include") or s.begins_with("# include"):
 			var parts := s.split('"')
 			if parts.size() < 3:
 				error = "Expected quoted include in " + path
@@ -92,9 +98,7 @@ func targets(text: String) -> Array:
 				error = "Invalid output targets " + raw
 				return []
 			indices.append(id)
-		if not result.is_empty() and result != indices:
-			error = "Conditional output layouts require preprocessing"
-			return []
+		# Iris takes the last active directive (e.g. a base list extended inside #if).
 		result = indices
 	return [0] if result.is_empty() else result
 
@@ -110,30 +114,51 @@ func translate(text: String, stage := "copy") -> String:
 	text = re.sub(text, " ", true)
 	re.compile(r"\b(?:noperspective\s+)?(?:varying|in)\s+vec2\s+(?:texcoord|texCoord)\s*;")
 	text = re.sub(text, "", true)
-	re.compile(r"\buniform\s+(?:float\s+(?:viewWidth|viewHeight|frameTimeCounter|aspectRatio)(?:\s*,\s*(?:viewWidth|viewHeight|frameTimeCounter|aspectRatio))*|int\s+frameCounter)\s*;")
+	var block := preload("uniforms.gd").new()
+	text = block.extract(text)
+	if block.error != "":
+		error = block.error
+		return ""
+	blocks[stage] = block
+	re.compile(r"\buniform\s+([ui]?sampler\w+)\s+(\w+)\s*;")
+	var declarations := re.search_all(text)
 	text = re.sub(text, "", true)
-	re.compile(r"\buniform\s+sampler2D\s+colortex(\d+)\s*;")
 	var reads := []
-	for m in re.search_all(text):
-		var id := m.get_string(1).to_int()
-		if id not in reads: reads.append(id)
-	text = re.sub(text, "", true)
-	if reads.is_empty(): reads.append(0)
+	var names := []
+	var types := []
+	var word := RegEx.new()
+	var aliases := {"gcolor":0, "gdepth":1, "gnormal":2, "composite":3, "gaux1":4, "gaux2":5, "gaux3":6, "gaux4":7, "depthtex0":-1, "depthtex1":-4, "depthtex2":-4, "gdepthtex":-1, "noisetex":-2}
+	for m in declarations:
+		var name := m.get_string(2)
+		word.compile("\\b" + name + "\\b")
+		if not word.search(text) or name in names: continue
+		if m.get_string(1) != "sampler2D" and not (m.get_string(1) == "sampler2DShadow" and name in supplied):
+			error = "Unsupported sampler: " + name + " " + m.get_string(1)
+			return ""
+		var id: int = aliases.get(name, -99)
+		if name.begins_with("colortex") and name.substr(8).is_valid_int(): id = name.substr(8).to_int()
+		if name in supplied: id = supplied[name]
+		if id == -99 or id > 15:
+			error = "Unsupported sampler: " + name
+			return ""
+		reads.append(id)
+		names.append(name)
+		types.append(m.get_string(1))
+	if stage == "copy":
+		reads.append(0)
+		names.append("colortex0")
+		types.append("sampler2D")
 	inputs[stage] = reads
 	var header := """#version 450
-#define MC_VERSION 12104
-#define MC_RENDER_QUALITY 1.0
 layout(local_size_x=8,local_size_y=8) in;
-layout(push_constant,std430) uniform State {
- float viewWidth, viewHeight, frameTimeCounter; int frameCounter;
-};
-#define aspectRatio (viewWidth/viewHeight)
 #define texture2D texture
 #define texture2DLod textureLod
 vec2 texcoord, texCoord;
 """
+	if not block.fields.is_empty():
+		header += "layout(std140,set=0,binding=%d) uniform IrisState {\n" % (reads.size()+ids.size()) + block.declaration + "};\n"
 	for i in reads.size():
-		header += "layout(set=0,binding=%d) uniform sampler2D colortex%d;\n" % [i, reads[i]]
+		header += "layout(set=0,binding=%d) uniform %s %s;\n" % [i, types[i], names[i]]
 	var store := ""
 	for i in ids.size():
 		header += "layout(set=0,binding=%d,rgba16f) uniform writeonly image2D irisOutput%d;\nvec4 irisColor%d = vec4(0.,0.,0.,1.);\n" % [reads.size()+i, i, i]
@@ -146,7 +171,7 @@ vec2 texcoord, texCoord;
 void main(){
  ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
  if(any(greaterThanEqual(pixel,imageSize(irisOutput0)))) return;
- texcoord=(vec2(pixel)+0.5)/vec2(viewWidth,viewHeight);
+ texcoord=(vec2(pixel)+0.5)/vec2(imageSize(irisOutput0));
  texCoord=texcoord;
  irisMain();
 """ + store + "}\n"

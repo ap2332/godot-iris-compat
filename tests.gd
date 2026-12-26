@@ -19,9 +19,9 @@ func _initialize():
 		"composite10.fsh": "void main(){}", "composite2.fsh": "void main(){}"})
 	var result := pack.load_zip(PATH)
 	assert(result.keys() == ["composite2", "composite10", "final"])
-	assert("irisColor0=vec4(1.)" in result.final)
+	assert("irisColor0=vec4(1.)" in result.final.replace(" ", ""))
 	archive({"final.fsh": "#include \"missing.glsl\"", "world0/composite.fsh": "/* RENDERTARGETS: 0, 12 */ void main(){}",
-		"world0/final.fsh": "uniform sampler2D colortex12; void main(){}",
+		"world0/final.fsh": "uniform sampler2D colortex12; void main(){gl_FragColor=texture(colortex12,texcoord);}",
 		"world-1/final.fsh": "void main(){}", "unused.glsl": "x".repeat(4200000)})
 	assert(pack.load_zip(PATH).size() == 2)
 	assert(pack.outputs.composite == [0,12] and pack.inputs.final == [12])
@@ -29,6 +29,35 @@ func _initialize():
 	assert(pack.load_zip(PATH,-1,-1).size() == 1 and pack.directory == "shaders/world-1/")
 	assert(pack.load_zip(PATH,-1,1).is_empty())
 	assert(pack.targets("/* DRAWBUFFERS:013 */") == [0,1,3])
+	archive({"composite.fsh": """
+#define COUNT(x) ((x) + 2)
+#define USE_HDR
+#ifdef USE_HDR
+#if COUNT(2) == 3
+/* DRAWBUFFERS:01 */
+#include "absent.glsl"
+#elif defined(USE_HDR) && !defined OFF && (COUNT(1) << 1) == 6
+/* RENDERTARGETS: 0, 13 */
+#else
+/* DRAWBUFFERS:04 */
+#endif
+#endif
+#undef USE_HDR
+#ifdef USE_HDR
+uniform sampler2D unused;
+#endif
+uniform float viewWidth,viewHeight;
+uniform vec3 cameraPosition;
+uniform mat4 gbufferProjection;
+uniform bool active;
+uniform float samples[2];
+void main(){}
+"""})
+	var processed := pack.load_zip(PATH)
+	assert(pack.outputs.composite == [0,13] and not "unused" in processed.composite)
+	var data: PackedByteArray = pack.blocks.composite.encode({"viewWidth": 42.0, "cameraPosition":Vector3(2,4,6), "gbufferProjection": Projection(), "active": true, "samples":[3.0,5.0]})
+	assert(data.decode_float(0)==42.0 and data.decode_float(40)==6.0 and data.decode_float(108)==1.0)
+	assert(data.decode_s32(112)==1 and data.decode_float(144)==5.0)
 	for bad in [{"final.fsh": "#include \"final.fsh\""}, {"final.fsh": "#include \"absent.glsl\""},
 		{"final.fsh": "/* RENDERTARGETS: 0,16 */"}, {"gbuffers.fsh": ""}]:
 		archive(bad)

@@ -6,12 +6,14 @@ Subconjunto de posprocesado de pantalla completa de Iris para Godot 4.5.1 Forwar
 
 Coloca el repositorio en res://iris/ y carga solo archivos ZIP de confianza como en el ejemplo.
 
+Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
+
 ```gdscript
 var fx := preload("res://iris/effect.gd").new()
 
 func _ready():
     var compositor := Compositor.new()
-    compositor.compositor_effects = [fx]
+    compositor.compositor_effects = fx.with_opaque_depth()
     $WorldEnvironment.compositor = compositor
     fx.loaded.connect(func(message, ok): print(ok, ": ", message))
     fx.load_zip("res://example.zip")

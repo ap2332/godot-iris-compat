@@ -4,6 +4,45 @@ const Pack = preload("pack.gd")
 signal loaded(message: String, success: bool)
 var rd: RenderingDevice
 var sampler: RID
+var nearest: RID
+var noise_sampler: RID
+var noise: RID
+var previous_position := Vector3.ZERO
+var last_time := 0.0
+var rebuild := false
+var capture_requested := false
+var opaque_program := []
+var external := {}
+var extra_values := {}
+
+## Register before loading. Texture and sampler RIDs are borrowed, not owned.
+## Use a comparison sampler for a sampler2DShadow declaration.
+func bind_texture(name: String, texture: RID, sampler_rid: RID) -> void:
+	external[name] = [texture, sampler_rid]
+
+func set_uniforms(values: Dictionary) -> void:
+	RenderingServer.call_on_render_thread(_set_values.bind(values.duplicate(true)))
+
+func _set_values(values: Dictionary) -> void:
+	extra_values = values
+
+func with_opaque_depth() -> Array[CompositorEffect]:
+	var snapshot := preload("opaque.gd").new()
+	snapshot.owner_ref = weakref(self)
+	capture_requested = true
+	return [snapshot, self]
+
+const DEPTH := """#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D rawDepth;
+layout(set=0,binding=1,r32f) uniform writeonly image2D depthOutput;
+void main(){
+ ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(p,imageSize(depthOutput))))return;
+ float d=1.0-texelFetch(rawDepth,p,0).r;
+ imageStore(depthOutput,p,vec4(d));
+}
+"""
 var programs: Array = []
 var elapsed := 0.0
 var frame := 0
@@ -11,16 +50,22 @@ var frame := 0
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	access_resolved_color = true
+	access_resolved_depth = true
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 	var pack := Pack.new()
+	var bindings := {}
+	for name in external:
+		var slot := -100 - bindings.size()
+		pack.supplied[name] = slot
+		bindings[slot] = external[name]
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if pack.error != "":
 		loaded.emit(pack.error, false)
 		return
-	RenderingServer.call_on_render_thread(_compile.bind(passes, pack))
+	RenderingServer.call_on_render_thread(_compile.bind(passes, pack, bindings))
 
-func _compile(passes: Dictionary, pack: RefCounted) -> void:
+func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> void:
 	rd = RenderingServer.get_rendering_device()
 	if not rd:
 		call_deferred("emit_signal", "loaded", "Forward+ required", false)
@@ -36,16 +81,36 @@ func _compile(passes: Dictionary, pack: RefCounted) -> void:
 		return
 	if writes % 2:
 		passes["copy"] = pack.translate("void main(){gl_FragColor=texelFetch(colortex0,ivec2(gl_GlobalInvocationID.xy),0);}")
-	var available := [0]
+	var available := [0, -1, -2]
+	for slot in bindings:
+		if rd.texture_is_valid(bindings[slot][0]) and bindings[slot][1].is_valid(): available.append(slot)
+	var need_opaque := false
+	for ids in pack.inputs.values():
+		if -4 in ids: need_opaque = true
+	if need_opaque and not capture_requested:
+		call_deferred("emit_signal", "loaded", "Use with_opaque_depth() for depthtex1/2", false)
+		return
+	if need_opaque: available.append(-4)
+	for ids in pack.inputs.values():
+		if -1 in ids or need_opaque:
+			var ordered := {"depth": DEPTH}
+			ordered.merge(passes)
+			passes = ordered
+			pack.inputs.depth = [-3]
+			pack.outputs.depth = [-1]
+			pack.blocks.depth = preload("uniforms.gd").new()
+			available.append(-3)
+			break
 	var next := []
+	var next_opaque := []
 	for stage in passes:
 		var reads: Array = pack.inputs[stage].duplicate()
 		if stage == "final" and pack.final_input >= 0:
-			if reads != [pack.final_input]:
+			if reads.filter(func(id): return id >= 0) != [pack.final_input]:
 				_release(next)
 				call_deferred("emit_signal", "loaded", "Preview requires a single matching sampler; found " + str(reads), false)
 				return
-			reads = [0]
+			reads[reads.find(pack.final_input)] = 0
 		for id in reads:
 			if id not in available:
 				_release(next)
@@ -68,25 +133,75 @@ func _compile(passes: Dictionary, pack: RefCounted) -> void:
 			_release(next)
 			call_deferred("emit_signal", "loaded", stage + ": pipeline failed", false)
 			return
-		next.append([shader, pipeline, reads, pack.outputs[stage]])
+		var block = pack.blocks[stage]
+		var ubo := RID()
+		if not block.fields.is_empty(): ubo = rd.uniform_buffer_create(block.bytes.size())
+		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings])
+		if stage == "depth" and need_opaque: next_opaque = next.back()
 	if not sampler.is_valid():
 		var state := RDSamplerState.new()
+		nearest = rd.sampler_create(state)
 		state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 		state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 		sampler = rd.sampler_create(state)
+		state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+		state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+		noise_sampler = rd.sampler_create(state)
+	for ids in pack.inputs.values():
+		if -2 in ids and not noise.is_valid(): noise = _make_noise()
+	rebuild = true
 	_release(programs)
 	programs = next
+	opaque_program = next_opaque
 	call_deferred("emit_signal", "loaded", summary, true)
+
+func _make_noise() -> RID:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 13579
+	var pixels := PackedByteArray()
+	pixels.resize(128 * 128 * 4)
+	for i in 16384: pixels.encode_u32(i * 4, rng.randi())
+	var fmt := RDTextureFormat.new()
+	fmt.width = 128
+	fmt.height = 128
+	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+	return rd.texture_create(fmt, RDTextureView.new(), [pixels])
 
 func _release(items: Array) -> void:
 	for program in items:
+		if program[5].is_valid(): rd.free_rid(program[5])
 		rd.free_rid(program[0]) # Also invalidates dependent pipelines and sets.
 	items.clear()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and rd:
-		for program in programs: rd.free_rid(program[0])
-		if sampler.is_valid(): rd.free_rid(sampler)
+		for program in programs:
+			rd.free_rid(program[0])
+			if program[5].is_valid(): rd.free_rid(program[5])
+		for rid in [sampler, nearest, noise_sampler, noise]:
+			if rid.is_valid(): rd.free_rid(rid)
+
+func capture_opaque(buffers: RenderSceneBuffersRD) -> void:
+	if opaque_program.is_empty() or not buffers: return
+	var size := buffers.get_internal_size()
+	if size.x < 1 or size.y < 1: return
+	for view in buffers.get_view_count():
+		var key := StringName("opaque%d" % view)
+		if not buffers.has_texture(&"iris_opaque", key):
+			buffers.create_texture(&"iris_opaque", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT,
+				RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT,
+				RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+		var src := RDUniform.new()
+		src.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+		src.binding = 0
+		src.add_id(nearest)
+		src.add_id(buffers.get_depth_layer(view))
+		var dest := RDUniform.new()
+		dest.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
+		dest.binding = 1
+		dest.add_id(buffers.get_texture(&"iris_opaque", key))
+		_dispatch(opaque_program, [src, dest], size)
 
 func _render_callback(kind: int, data: RenderData) -> void:
 	if kind != effect_callback_type or programs.is_empty(): return
@@ -96,10 +211,37 @@ func _render_callback(kind: int, data: RenderData) -> void:
 	if size.x < 1 or size.y < 1: return
 	elapsed = Time.get_ticks_msec() * 0.001
 	frame += 1
-	var constants := PackedFloat32Array([size.x, size.y, elapsed, 0]).to_byte_array()
-	constants.encode_s32(12, frame)
+	if rebuild:
+		buffers.clear_context(&"iris")
+		rebuild = false
+	var scene := data.get_render_scene_data()
+	var gpu_projection := scene.get_cam_projection()
+	# Undo the Forward+ clip correction: GL y = -VK y; GL z = w - 2 VK z.
+	var gl_clip := Projection(Vector4(1,0,0,0),Vector4(0,-1,0,0),Vector4(0,0,-2,0),Vector4(0,0,1,1))
+	var proj := gl_clip * gpu_projection
+	var camera := scene.get_cam_transform()
+	var values := {
+		"viewWidth": size.x, "viewHeight": size.y, "aspectRatio": float(size.x)/size.y,
+		"texelSize": Vector2(1.0/size.x,1.0/size.y), "pixelSizeX": 1.0/size.x, "pixelSizeY": 1.0/size.y,
+		"frameTimeCounter": elapsed, "frameCounter": frame, "frameTime": elapsed-last_time if frame>1 else 0.0,
+		"cameraPosition": camera.origin, "previousCameraPosition": previous_position if frame>1 else camera.origin,
+		"near": proj.get_z_near(), "far": proj.get_z_far(), "eyeAltitude": camera.origin.y,
+		"gbufferProjection": proj, "gbufferProjectionInverse": proj.inverse(),
+		"gbufferModelView": Projection(camera.affine_inverse()), "gbufferModelViewInverse": Projection(camera)
+	}
+	values.merge(extra_values,true)
+	previous_position = camera.origin
+	last_time = elapsed
+	for program in programs:
+		if program[5].is_valid():
+			var bytes: PackedByteArray = program[4].encode(values)
+			rd.buffer_update(program[5], 0, bytes.size(), bytes)
 	for view in buffers.get_view_count():
-		var textures := {0: buffers.get_color_layer(view)}
+		var textures := {0: buffers.get_color_layer(view), -3: buffers.get_depth_layer(view), -2: noise}
+		if not opaque_program.is_empty():
+			var key := StringName("opaque%d" % view)
+			if not buffers.has_texture(&"iris_opaque", key): return
+			textures[-4] = buffers.get_texture(&"iris_opaque", key)
 		var sides := {}
 		for program in programs:
 			var uniforms: Array[RDUniform] = []
@@ -107,8 +249,12 @@ func _render_callback(kind: int, data: RenderData) -> void:
 				var input := RDUniform.new()
 				input.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 				input.binding = uniforms.size()
-				input.add_id(sampler)
-				input.add_id(textures[id])
+				if id in program[6]:
+					input.add_id(program[6][id][1])
+					input.add_id(program[6][id][0])
+				else:
+					input.add_id(noise_sampler if id == -2 else (nearest if id == -3 else sampler))
+					input.add_id(textures[id])
 				uniforms.append(input)
 			for id in program[3]:
 				sides[id] = 1 - sides.get(id, 0)
@@ -116,7 +262,7 @@ func _render_callback(kind: int, data: RenderData) -> void:
 				if id != 0 or sides[id] != 0:
 					var key := StringName("color%d_%d" % [id, sides[id]])
 					if not buffers.has_texture(&"iris", key):
-						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT,
 							RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 					dest = buffers.get_texture(&"iris", key)
@@ -126,10 +272,18 @@ func _render_callback(kind: int, data: RenderData) -> void:
 				output.binding = uniforms.size()
 				output.add_id(dest)
 				uniforms.append(output)
-			var bindings := UniformSetCacheRD.get_cache(program[0], 0, uniforms)
-			var list := rd.compute_list_begin()
-			rd.compute_list_bind_compute_pipeline(list, program[1])
-			rd.compute_list_bind_uniform_set(list, bindings, 0)
-			rd.compute_list_set_push_constant(list, constants, 16)
-			rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
-			rd.compute_list_end()
+			if program[5].is_valid():
+				var ubo := RDUniform.new()
+				ubo.binding = uniforms.size()
+				ubo.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
+				ubo.add_id(program[5])
+				uniforms.append(ubo)
+			_dispatch(program, uniforms, size)
+
+func _dispatch(program: Array, uniforms: Array[RDUniform], size: Vector2i) -> void:
+	var bindings := UniformSetCacheRD.get_cache(program[0], 0, uniforms)
+	var list := rd.compute_list_begin()
+	rd.compute_list_bind_compute_pipeline(list, program[1])
+	rd.compute_list_bind_uniform_set(list, bindings, 0)
+	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
+	rd.compute_list_end()

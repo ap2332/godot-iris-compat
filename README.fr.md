@@ -6,12 +6,14 @@ Sous-ensemble du post-traitement plein écran Iris pour Godot 4.5.1 Forward+ / V
 
 Placez le dépôt dans res://iris/ et ne chargez que des ZIP fiables comme dans l’exemple.
 
+Windows x64: `powershell -NoProfile -File setup.ps1` · Linux: `IRIS_GLSLANG=/usr/bin/glslangValidator`
+
 ```gdscript
 var fx := preload("res://iris/effect.gd").new()
 
 func _ready():
     var compositor := Compositor.new()
-    compositor.compositor_effects = [fx]
+    compositor.compositor_effects = fx.with_opaque_depth()
     $WorldEnvironment.compositor = compositor
     fx.loaded.connect(func(message, ok): print(ok, ": ", message))
     fx.load_zip("res://example.zip")
