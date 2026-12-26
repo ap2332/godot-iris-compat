@@ -24,3 +24,5 @@ func _ready():
 0.5.0：在載入 ZIP 前可用 `await fx.capture_static_shadows(self, light, Vector3.ZERO, 80.0, 2048)` 擷取一次靜態網格的雙層正交陰影。採自訂材質色和法線編碼，不執行光影包本身的陰影程式，也不追蹤移動物件。
 
 0.6.0：新增 Forward+ 世界法線、平滑度轉接、跨幀歷史、ZIP PNG 與部分 3D 紋理。僅限無降雨、透明材質與實體繪製的靜態地形才可啟用 `dry_terrain_only`。不等於執行原包幾何程式。
+
+0.7.0 · 固定光源下可手動刷新移動網格陰影: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).

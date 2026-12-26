@@ -20,3 +20,5 @@ func _ready():
 ```
 
 AI 생성 콘텐츠를 포함합니다. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)
+
+0.7.0 · 고정 광원의 그림자를 수동 갱신: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).

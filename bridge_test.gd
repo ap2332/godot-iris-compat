@@ -23,8 +23,9 @@ func start():
 	image.fill(Color.GREEN)
 	var entries := {
 		"iris-bridge.txt":"normal-material",
-		"shaders.properties":"texture.deferred.colortex3=/cloud.png\ntexture.composite.gaux3=vol.bin TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE\ncustomTexture.tint=cloud.png",
+		"shaders.properties":"texture.deferred.colortex3=/cloud.png\ntexture.composite.gaux3=vol.bin TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE\ncustomTexture.tint=cloud.png\ncustomTexture.rgbVolume=rgb.bin TEXTURE_3D RGB8 2 2 2 RGB UNSIGNED_BYTE",
 		"cloud.png":image.save_png_to_buffer(),
+		"rgb.bin":PackedByteArray([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,0]),
 		"vol.bin":PackedByteArray([1,2,3,4,5,6,7,255]),
 		"deferred.fsh":"""
 /* DRAWBUFFERS:3 */
@@ -43,12 +44,15 @@ uniform sampler2D colortex8;
 uniform sampler2D colortex3;
 uniform sampler2D tint;
 uniform sampler3D gaux3;
+uniform sampler3D rgbVolume;
+layout(location=0) out vec3 displayColor;
+layout(location=1) out vec4 history;
 void main(){
  vec3 c=texture(colortex3,texcoord).rgb;
  c.b*=texelFetch(gaux3,ivec3(1),0).r*texture(tint,texcoord).g;
   float last = texture(colortex8,texcoord).r;
- gl_FragData[0]=vec4(c*float(last>=0.5),1.);
- gl_FragData[1]=vec4(last+0.25);
+ displayColor=c*float(last>=0.5)*texelFetch(rgbVolume,ivec3(1),0).g;
+ history=vec4(last+0.25);
 }"""}
 	var zip := ZIPPacker.new()
 	if zip.open(PATH) != OK:

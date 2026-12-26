@@ -17,12 +17,14 @@ var bridge := ""
 var blocks := {}
 var inputs := {}
 var outputs := {}
+var disabled := []
 var unhandled := []
 var final_input := -1
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
 	unhandled.clear()
+	disabled.clear()
 	history.clear()
 	clearable.clear()
 	empty_channels.clear()
@@ -51,8 +53,13 @@ func read_passes(dimension: int) -> Dictionary:
 		if name in files: return fail("Duplicate archive entry: " + name)
 		files[name] = null
 		if name.begins_with(prefix) and name.ends_with(".fsh"): directory = prefix
+	var options := preload("options.gd").new()
 	if files.has("shaders/shaders.properties"):
-		resources.index_properties(archive.read_file("shaders/shaders.properties").get_string_from_utf8())
+		var properties := archive.read_file("shaders/shaders.properties").get_string_from_utf8()
+		resources.index_properties(properties)
+		options.parse(properties,directory.trim_prefix("shaders/"))
+		for path in ["shaders/settings.glsl","shaders/lib/settings.glsl"]:
+			if files.has(path): options.collect(archive.read_file(path).get_string_from_utf8())
 	var linker := preload("varyings.gd").new()
 	var preserve := RegEx.new()
 	preserve.compile(r"\bconst\s+bool\s+colortex([0-9]+)Clear\s*=\s*(true|false)\s*;")
@@ -71,6 +78,9 @@ func read_passes(dimension: int) -> Dictionary:
 	for stage: String in stages:
 		var name := directory + stage + ".fsh"
 		if not files.has(name): continue
+		if final_input < 0 and options.disabled(stage):
+			disabled.append(stage)
+			continue
 		var text := expand(name, [])
 		if error == "":
 			var pp := preload("preprocess.gd").new()
@@ -108,6 +118,12 @@ func _scene_inputs() -> String:
 		produced.append_array(outputs[stage])
 	for id in needed:
 		if id in persistent and id in produced: history.append(id)
+	var reflection := "shaders/program/final.fsh"
+	if 6 in needed and 7 in needed and files.has(reflection) and "reflectivityAndRoughness" in archive.read_file(reflection).get_string_from_utf8():
+		bridge = "normal-reflection"
+		var code := "/* DRAWBUFFERS:67 */ uniform float irisReflectivity;\n" + NORMAL_MATERIAL
+		code += "gl_FragData[0]=vec4(worldNormal*.5+.5,1.);gl_FragData[1]=vec4(irisReflectivity*(1.-roughness),roughness,.5,1.);}"
+		return translate(code,"deferred_bridge")
 	var terrain := "shaders/program/gbuffers_terrain.glsl"
 	var solid := "shaders/src/writebuffers.glsl"
 	var config: String = archive.read_file("shaders/iris-bridge.txt").get_string_from_utf8().strip_edges() if files.has("shaders/iris-bridge.txt") else ""
@@ -201,13 +217,18 @@ func translate(text: String, stage := "copy") -> String:
 	var re := RegEx.new()
 	re.compile(r"(?s)/\*.*?\*/|//[^\n]*")
 	text = re.sub(text, " ", true)
-	re.compile(r"\b(?:noperspective\s+)?(?:varying|in)\s+vec2\s+(?:texcoord|texCoord)\s*;")
+	re.compile(r"\b(?:noperspective\s+)?(?:varying|in)\s+vec2\s+(?:texcoord|texCoord|texUV)\s*;")
 	text = re.sub(text, "", true)
 	for field in ["start", "end", "density", "scale", "color"]:
 		re.compile("\\bgl_Fog\\s*\\.\\s*" + field + "\\b")
 		if re.search(text):
 			var kind := "vec4" if field == "color" else "float"
 			text = "uniform " + kind + " irisFog_" + field + ";\n" + re.sub(text, "irisFog_" + field, true)
+	# GLSL 1.20 packs may define their own round overloads.
+	re.compile(r"\b(?:float|vec[234])\s+round\s*\(")
+	if re.search(text):
+		re.compile(r"\bround\b")
+		text = re.sub(text,"irisLegacyRound",true)
 	var block := preload("uniforms.gd").new()
 	text = block.extract(text)
 	if block.error != "":
@@ -258,16 +279,27 @@ layout(local_size_x=8,local_size_y=8) in;
 #define texture2DLod textureLod
 #define shadow2D(s,p) vec4(texture(s,p))
 #define shadow2DLod(s,p,l) vec4(textureLod(s,p,l))
-vec2 texcoord, texCoord;
+vec2 texcoord, texCoord, texUV;
 """
 	if not block.fields.is_empty():
 		header += "layout(std140,set=0,binding=%d) uniform IrisState {\n" % (reads.size()+ids.size()) + block.declaration + "};\n"
 	for i in reads.size():
 		header += "layout(set=0,binding=%d) uniform %s %s;\n" % [i, types[i], names[i]]
+	# Keep named outputs as private globals, then widen to RGBA at store.
+	var named := {}
+	re.compile(r"\blayout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\s+(float|vec[234])\s+(\w+)\s*;")
+	for decl in re.search_all(text):
+		var loc := decl.get_string(1).to_int()
+		if loc >= ids.size() or named.has(loc):
+			error = "Invalid output location %d" % loc
+			return ""
+		var suffix := {"float":",0.,0.,1.","vec2":",0.,1.","vec3":",1.","vec4":""}
+		named[loc] = "vec4(" + decl.get_string(3) + suffix[decl.get_string(2)] + ")"
+	text = re.sub(text,"$2 $3;",true)
 	var store := ""
 	for i in ids.size():
 		header += "layout(set=0,binding=%d,rgba16f) uniform writeonly image2D irisOutput%d;\nvec4 irisColor%d = vec4(0.,0.,0.,1.);\n" % [reads.size()+i, i, i]
-		store += "imageStore(irisOutput%d,pixel,irisColor%d);\n" % [i,i]
+		store += "imageStore(irisOutput%d,pixel,%s);\n" % [i,named.get(i,"irisColor%d" % i)]
 		re.compile("\\bgl_FragData\\s*\\[\\s*%d\\s*\\]" % i)
 		text = re.sub(text, "irisColor%d" % i, true)
 	re.compile(r"\bvoid\s+main\s*\(")
@@ -277,6 +309,6 @@ void main(){
  ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
  if(any(greaterThanEqual(pixel,imageSize(irisOutput0)))) return;
  texcoord=(vec2(pixel)+0.5)/vec2(imageSize(irisOutput0));
- texCoord=texcoord;
+ texCoord=texcoord; texUV=texcoord;
  irisMain();
 """ + store + "}\n"

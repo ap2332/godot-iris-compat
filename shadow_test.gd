@@ -1,6 +1,7 @@
 extends SceneTree
 ## Known light-space depths: opaque z=0 -> .5, transparent z=1 -> .25.
 const PATH := "user://shadow-check.zip"
+var moving: MeshInstance3D
 var fx := preload("effect.gd").new()
 
 func _initialize():
@@ -20,6 +21,7 @@ func start():
 		var obj := MeshInstance3D.new()
 		obj.mesh = QuadMesh.new()
 		obj.position.z = i
+		if i: moving = obj
 		obj.set_meta("iris_shadow_tint",Color(0,1,0,0.5) if i else Color.RED)
 		root.add_child(obj)
 	if not await fx.capture_static_shadows(root,light,Vector3.ZERO,2,64):
@@ -64,4 +66,24 @@ func verify(message: String, ok: bool):
 	var pixel := image.get_pixelv(image.get_size()/2)
 	var edge := image.get_pixel(1,1)
 	print("Shadow checks: center ",pixel," edge ",edge)
-	quit(0 if pixel.r > 0.95 and pixel.g > 0.95 and pixel.b < 0.05 and edge.r < 0.05 and edge.b > 0.95 else 1)
+	var valid := pixel.r > 0.95 and pixel.g > 0.95 and pixel.b < 0.05 and edge.r < 0.05 and edge.b > 0.95
+	moving.position.x = 3
+	var node := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = QuadMesh.new()
+	mm.instance_count = 1
+	node.multimesh = mm
+	node.set_meta("iris_shadow_tint", Color(0,1,0,.5))
+	root.add_child(node)
+	for x in [3,0,3]:
+		mm.set_instance_transform(0,Transform3D(Basis(), Vector3(x,0,1)))
+		if not await fx.refresh_shadows(root):
+			quit(1)
+			return
+		for frame in 3: await RenderingServer.frame_post_draw
+		image = root.get_texture().get_image()
+		pixel = image.get_pixelv(image.get_size()/2)
+		print("Moved caster x=",x," center ",pixel)
+		valid = valid and (pixel.b > .95 if x else pixel.r > .95 and pixel.b < .05)
+	quit(0 if valid else 1)

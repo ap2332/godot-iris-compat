@@ -63,6 +63,14 @@ func resolve(archive: ZIPReader, stage: String, name: String, kind: String) -> i
 		var layout := spec[2] + " " + spec[6] + " " + spec[7]
 		if layout == "R8 RED UNSIGNED_BYTE" and data.size() == count:
 			fmt.format = RenderingDevice.DATA_FORMAT_R8_UNORM
+		elif layout == "RGB8 RGB UNSIGNED_BYTE" and data.size() == count*3 and count*4 <= remaining:
+			fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+			var image := Image.create_from_data(fmt.width,fmt.height*fmt.depth,false,Image.FORMAT_RGB8,data)
+			if image == null:
+				error = "Cannot expand RGB volume: " + path
+				return -99
+			image.convert(Image.FORMAT_RGBA8)
+			data = image.get_data()
 		elif layout == "RGB16F RGB HALF_FLOAT" and data.size() == count*6 and count*8 <= remaining:
 			fmt.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 			var rgba := PackedByteArray()

@@ -34,6 +34,11 @@ func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vect
 	external.merge(shadow_capture.maps)
 	return true
 
+## Await from the main thread after caster changes. Light volume stays fixed.
+func refresh_shadows(scene: Node) -> bool:
+	if not shadow_capture: return false
+	return await shadow_capture.refresh(scene)
+
 var extra_values := {}
 
 ## Register before loading. Texture and sampler RIDs are borrowed, not owned.
@@ -84,6 +89,7 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 			pack.comparisons[name] = slot - 1
 			bindings[slot - 1] = [external[name][0],external[name][2]]
 	var passes := pack.load_zip(path, preview_input, dimension)
+	if not pack.disabled.is_empty(): print("DISABLED ",path.get_file()," ",pack.disabled)
 	if preview_input < 0 and not pack.unhandled.is_empty():
 		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
 	if pack.error != "":
@@ -205,7 +211,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		bindings[slot] = [tex,noise_sampler]
 	history = pack.history.duplicate()
 	clear_targets = pack.empty_channels.duplicate() if dry_terrain_only else []
-	needs_normals = pack.bridge == "normal-material"
+	needs_normals = pack.bridge in ["normal-material","normal-reflection"]
 	for rid in active_textures: rd.free_rid(rid)
 	active_textures = fresh
 	rebuild = true
@@ -298,7 +304,7 @@ func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector
 		"frameTimeSmooth": elapsed-last_time if frame>1 else 1.0/60.0,
 		"framemod4": frame%4, "framemod8": frame%8, "framemod600":frame%600,
 		"eyePosition":camera.origin, "playerLookVector":-camera.basis.z,
-		"frameMod":frame%16, "irisSkyLight": 1.0, "irisMaterialMask": 0.0,
+		"frameMod":frame%16, "irisReflectivity":0.04, "irisSkyLight": 1.0, "irisMaterialMask": 0.0,
 		"viewWidth": size.x, "viewHeight": size.y, "aspectRatio": float(size.x)/size.y,
 		"texelSize": Vector2(1.0/size.x,1.0/size.y), "pixelSizeX": 1.0/size.x, "pixelSizeY": 1.0/size.y,
 		"frameTimeCounter": elapsed, "frameCounter": frame, "frameTime": elapsed-last_time if frame>1 else 0.0,

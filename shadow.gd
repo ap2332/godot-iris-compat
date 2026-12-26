@@ -1,5 +1,5 @@
 extends RefCounted
-## Static, orthographic light-space capture. Scene traversal runs on the main
+## Refreshable, orthographic light-space capture. Scene traversal runs on the main
 ## thread; only packed vertex data crosses into RenderingDevice.
 const VERT := """#version 450
 layout(std430,set=0,binding=0) readonly buffer Geometry { float xyz[]; };
@@ -32,44 +32,67 @@ var extent: float
 var batches := []
 var vertices := PackedVector3Array()
 var view: Transform3D
+var busy := false
+var colors := []
+var depths := []
 signal finished(ok: bool)
 
 func capture(scene: Node, light: DirectionalLight3D, center: Vector3, radius: float, resolution: int) -> bool:
-	if radius <= 0 or resolution < 16 or resolution > 4096 or not owned.is_empty(): return false
+	if busy or radius <= 0 or resolution < 16 or resolution > 4096 or not owned.is_empty(): return false
 	size = resolution
 	extent = radius
 	view = Transform3D(light.global_basis.orthonormalized(), center).inverse()
 	var proj := Projection.create_orthogonal(-radius,radius,-radius,radius,-radius,radius)
 	values = {"shadowModelView":Projection(view), "shadowModelViewInverse":Projection(view.inverse()),
 		"shadowProjection":proj, "shadowProjectionInverse":proj.inverse()}
+	return await refresh(scene)
+
+func refresh(scene: Node) -> bool:
+	if busy or extent <= 0: return false
+	busy = true
+	var radius := extent
 	var groups := [{}, {}]
-	for obj: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
-		if not obj.mesh or not obj.is_visible_in_tree() or obj.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: continue
-		var transform := view * obj.global_transform
-		for i in obj.mesh.get_surface_count():
-			if obj.mesh is ArrayMesh and obj.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: continue
-			var mat := obj.get_active_material(i) as BaseMaterial3D
-			var color := mat.albedo_color.srgb_to_linear() if mat else Color.WHITE
-			if obj.has_meta("iris_shadow_tint"): color = obj.get_meta("iris_shadow_tint")
-			if color.a <= 0: continue
-			var group: Dictionary = groups[1 if color.a < 1.0 else 0]
-			if not group.has(color): group[color] = PackedVector3Array()
-			var arrays := obj.mesh.surface_get_arrays(i)
-			var points: PackedVector3Array = transform * arrays[Mesh.ARRAY_VERTEX]
-			var indices = arrays[Mesh.ARRAY_INDEX]
-			if indices == null or indices.is_empty(): group[color].append_array(points)
+	for kind in ["MeshInstance3D", "MultiMeshInstance3D"]:
+		for obj: GeometryInstance3D in scene.find_children("*",kind,true,false):
+			if not obj.is_visible_in_tree() or obj.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: continue
+			var transform := view * obj.global_transform
+			if obj is MeshInstance3D:
+				if obj.mesh: _append(groups,obj,obj.mesh,transform)
 			else:
-				var faces := PackedVector3Array()
-				faces.resize(indices.size())
-				for j in indices.size(): faces[j] = points[indices[j]]
-				group[color].append_array(faces)
+				var mm: MultiMesh = obj.multimesh
+				if not mm or not mm.mesh or mm.transform_format != MultiMesh.TRANSFORM_3D: continue
+				var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+				for index in count:
+					_append(groups,obj,mm.mesh,transform * mm.get_instance_transform(index))
 	for group in groups:
 		for color: Color in group:
 			batches.append([vertices.size(),group[color].size(),PackedFloat32Array([color.r,color.g,color.b,color.a,1/radius,1/radius,0.5/radius,vertices.size()]).to_byte_array(),color.a < 1.0])
 			vertices.append_array(group[color])
-	if vertices.is_empty(): return false
+	if vertices.is_empty(): vertices.resize(3) # Empty scene still clears maps.
 	RenderingServer.call_on_render_thread(_render)
-	return await finished
+	var success: bool = await finished
+	busy = false
+	return success
+
+func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Transform3D):
+	for i in mesh.get_surface_count():
+		if mesh is ArrayMesh and mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: continue
+		var mat := (obj.get_active_material(i) if obj is MeshInstance3D else (obj.material_override if obj.material_override else mesh.surface_get_material(i))) as BaseMaterial3D
+		var color := mat.albedo_color.srgb_to_linear() if mat else Color.WHITE
+		if obj.has_meta("iris_shadow_tint"): color = obj.get_meta("iris_shadow_tint")
+		if color.a <= 0: continue
+		var group: Dictionary = groups[1 if color.a < 1.0 else 0]
+		if not group.has(color): group[color] = PackedVector3Array()
+		var arrays := mesh.surface_get_arrays(i)
+		var points: PackedVector3Array = transform * arrays[Mesh.ARRAY_VERTEX]
+		var indices = arrays[Mesh.ARRAY_INDEX]
+		if indices == null or indices.is_empty(): group[color].append_array(points)
+		else:
+			var faces := PackedVector3Array()
+			faces.resize(indices.size())
+			for j in indices.size(): faces[j] = points[indices[j]]
+			group[color].append_array(faces)
+
 
 func _texture(depth: bool) -> RID:
 	var fmt := RDTextureFormat.new()
@@ -88,7 +111,11 @@ func _render():
 	batches.clear()
 	call_deferred("emit_signal", "finished", ok)
 
-func _draw() -> bool:
+var shader: RID
+var pipeline: RID
+var framebuffers := []
+
+func _compile() -> bool:
 	var src := RDShaderSource.new()
 	src.source_vertex = VERT
 	src.source_fragment = FRAG
@@ -96,53 +123,60 @@ func _draw() -> bool:
 	if spv.compile_error_vertex or spv.compile_error_fragment:
 		push_error(spv.compile_error_vertex + spv.compile_error_fragment)
 		return false
-	var shader := rd.shader_create_from_spirv(spv)
+	shader = rd.shader_create_from_spirv(spv)
+	owned.append(shader)
+	return shader.is_valid()
+
+func _draw() -> bool:
+	if not shader.is_valid() and not _compile(): return false
 	var data := vertices.to_byte_array()
 	var buffer := rd.storage_buffer_create(data.size(),data)
-	if not shader.is_valid() or not buffer.is_valid():
-		for rid in [shader,buffer]:
-			if rid.is_valid(): rd.free_rid(rid)
-		return false
+	if not buffer.is_valid(): return false
 	var u := RDUniform.new()
 	u.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 	u.binding = 0
 	u.add_id(buffer)
 	var uniforms := rd.uniform_set_create([u],shader,0)
+	if maps.is_empty(): _allocate()
+	var success := uniforms.is_valid() and not RID() in owned
+	for layer in [1,0]:
+		if not success: break
+		success = _pass(uniforms,framebuffers[layer],layer == 1)
+	rd.free_rid(buffer)
+	return success
+
+func _allocate():
 	var state := RDSamplerState.new()
 	var raw := rd.sampler_create(state)
 	state.enable_compare = true
 	state.compare_op = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL
 	var compare := rd.sampler_create(state)
 	owned.append_array([raw,compare])
-	var colors := [_texture(false),_texture(false)]
-	var depths := [_texture(true),_texture(true)]
-	var success := uniforms.is_valid() and not RID() in owned
-	for layer in [1,0]:
-		if not success: break
+	colors = [_texture(false),_texture(false)]
+	depths = [_texture(true),_texture(true)]
+	for layer in 2:
 		var fb := rd.framebuffer_create([colors[0],colors[1],depths[layer]])
-		if not fb.is_valid():
-			success = false
-			break
-		success = _pass(shader,uniforms,fb,layer == 1)
-		# Keep framebuffer alive until its attachments are released.
-	rd.free_rid(buffer)
-	rd.free_rid(shader)
+		framebuffers.append(fb)
+		owned.append(fb)
 	for i in 2:
 		maps["shadowcolor%d" % i] = [colors[i],raw]
 		maps["shadowtex%d" % i] = [depths[i],raw,compare]
 	maps.shadow = maps.shadowtex0
 	maps.watershadow = maps.shadowtex1
 	maps.shadowcolor = maps.shadowcolor0
-	return success
 
-func _pass(shader: RID, uniforms: RID, fb: RID, opaque: bool) -> bool:
+func _pipeline(fb: RID):
 	var depth := RDPipelineDepthStencilState.new()
 	depth.enable_depth_test = true
 	depth.enable_depth_write = true
 	depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS
 	var blend := RDPipelineColorBlendState.new()
 	blend.attachments = [RDPipelineColorBlendStateAttachment.new(), RDPipelineColorBlendStateAttachment.new()]
-	var pipeline := rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
+	pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
+	owned.append(pipeline)
+
+func _pass(uniforms: RID, fb: RID, opaque: bool) -> bool:
+	if not pipeline.is_valid(): _pipeline(fb)
 	if not pipeline.is_valid(): return false
 	var list := rd.draw_list_begin(fb,RenderingDevice.DRAW_CLEAR_ALL,[Color.WHITE,Color(0.5,0.5,1)],1.0)
 	rd.draw_list_bind_render_pipeline(list,pipeline)
@@ -156,5 +190,6 @@ func _pass(shader: RID, uniforms: RID, fb: RID, opaque: bool) -> bool:
 
 func _notification(what: int):
 	if what == NOTIFICATION_PREDELETE and rd:
+		owned.reverse()
 		for rid in owned:
 			if rid.is_valid(): rd.free_rid(rid)
