@@ -247,7 +247,10 @@ vec2 irisUV(){ return vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2); }
 func translate(text: String, stage := "copy") -> String:
 	var ids := targets(text)
 	if error != "": return ""
-	if stage == "final" and ids != [0]:
+	if stage == "final" and ids.size() == 1:
+		# Final writes location zero to the display, not a numbered intermediate.
+		ids = [0]
+	elif stage == "final":
 		error = "Final must write scene color"
 		return ""
 	outputs[stage] = ids

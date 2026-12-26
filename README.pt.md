@@ -2,7 +2,7 @@
 
 [English](README.md) · Português
 
-[0.13.0 · Iluminação estática](LIGHT.md) · `iris_light_uv2`
+[0.14.0 · Iluminação estática](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 Subconjunto do pós-processamento de tela inteira do Iris para Godot 4.5.1 Forward+ / Vulkan. Compatibilidade parcial.
 

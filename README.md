@@ -2,7 +2,7 @@
 
 [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [Nederlands](README.nl.md)
 
-[0.13.0 · Static lighting](LIGHT.md) · `iris_light_uv2`
+[0.14.0 · Static lighting](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 

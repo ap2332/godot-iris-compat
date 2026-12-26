@@ -2,7 +2,7 @@
 
 [English](README.md) · 繁體中文
 
-[0.13.0 · 靜態光照傳播](LIGHT.md) · `iris_light_uv2`
+[0.14.0 · 靜態光照傳播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 在 Godot 4.5.1 Forward+ / Vulkan 中執行部分 Iris 全螢幕後處理，並非完整的 Iris。
 

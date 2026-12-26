@@ -28,6 +28,8 @@ func _initialize():
 	assert(pack.load_zip(PATH,12).keys() == ["final"])
 	assert(pack.load_zip(PATH,-1,-1).size() == 1 and pack.directory == "shaders/world-1/")
 	assert(pack.load_zip(PATH,-1,1).is_empty())
+	archive({"final.fsh":"/* RENDERTARGETS: 1 */ void main(){gl_FragData[0]=vec4(1.);}"})
+	assert(pack.load_zip(PATH).keys()==["final"] and pack.outputs.final==[0])
 	assert(pack.targets("/* DRAWBUFFERS:013 */") == [0,1,3])
 	archive({"composite.fsh": """
 #define COUNT(x) ((x) + 2)

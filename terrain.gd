@@ -1,5 +1,10 @@
 extends RefCounted
 ## Immutable local mesh data; instance transforms and colors stream separately.
+var options := preload("options.gd").new()
+var mesh_buffer: RID
+var relight := {}
+var centers := PackedVector3Array()
+const SORTED := ["clouds","water","weather"]
 var groups := []
 var capacity := 0
 const Stream = preload("instances.gd")
@@ -44,6 +49,8 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> 
 	pack.remaining = 4194304
 	pack.expanded = 16777216
 	for entry in pack.archive.get_files(): pack.files[entry] = null
+	if pack.files.has("shaders/shaders.properties"):
+		options.parse(pack.archive.read_file("shaders/shaders.properties").get_string_from_utf8(),"world0")
 	for ext in ["vsh","fsh"]:
 		var pp := preload("preprocess.gd").new()
 		var src := pp.run(pack.expand("shaders/world0/gbuffers_"+family+"."+ext,[]))
@@ -217,6 +224,8 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 		data[b+4]=n.x; data[b+5]=n.y; data[b+6]=n.z
 		data[b+8]=uv.x; data[b+9]=uv.y; data[b+10]=light.x; data[b+11]=light.y
 		data[b+12]=c.r; data[b+13]=c.g; data[b+14]=c.b; data[b+15]=c.a
+	if use_uv2 and obj.get_meta("iris_dynamic_light",false):
+		relight[[obj.get_instance_id(),i]] = [start*64,data,indices,a[Mesh.ARRAY_VERTEX].size()]
 	vertices.append_array(data)
 	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,0]).to_byte_array(),count,mat.albedo_texture if mat else null,groups.size()])
 
@@ -235,6 +244,7 @@ func stream() -> bool:
 
 func _apply(packet: Array, updates: Dictionary):
 	if not instances_data.apply(rd,instance_buffer,counts,packet): push_error("Instance upload failed")
+	elif family in SORTED: _positions(packet[0],instances_data.base)
 	for label in updates: layers[label]._apply(updates[label],{})
 
 func _upload():
@@ -259,6 +269,7 @@ func _init_gpu() -> bool:
 	if not shader.is_valid(): return false
 	var data := vertices.to_byte_array()
 	var mesh := rd.storage_buffer_create(data.size(),data)
+	mesh_buffer = mesh
 	owned.append(mesh)
 	var common: Array[RDUniform] = [_binding(0,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[mesh])]
 	if initial.is_empty(): return false
@@ -266,6 +277,9 @@ func _init_gpu() -> bool:
 	if not instance_buffer.is_valid(): return false
 	owned.append(instance_buffer)
 	counts = initial[1]
+	if family in SORTED:
+		centers.resize(capacity)
+		_positions(initial[0],0)
 	initial.clear()
 	common.append(_binding(6,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[instance_buffer]))
 	for slot in blocks:
@@ -344,6 +358,9 @@ func _pipeline(fb: RID) -> bool:
 				att.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
 				att.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
 				att.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+			if i < MRT[family].size() and not options.apply_blend("gbuffers_"+family,MRT[family][i],att):
+				push_error("Unsupported blend for gbuffers_"+family)
+				return false
 		pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
 		if not pipeline.is_valid(): return false
 	return true
@@ -375,7 +392,7 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	_issue(list)
 	if entities: entities._issue(list)
 	for label in AFTER_ENTITIES:
-		if layers.has(label): layers[label]._issue(list)
+		if layers.has(label): layers[label]._issue(list,camera)
 	rd.draw_list_end()
 	return true
 
@@ -384,8 +401,35 @@ func _update(values: Dictionary):
 		var bytes: PackedByteArray = blocks[slot].encode(values)
 		rd.buffer_update(uniforms[slot],0,bytes.size(),bytes)
 
-func _issue(list: int):
+func _positions(data: PackedByteArray, offset: int):
+	for i in data.size()/80:
+		var b := i*80+48
+		centers[offset+i] = Vector3(data.decode_float(b),data.decode_float(b+4),data.decode_float(b+8))
+
+func _ordered(camera: Transform3D) -> Array:
+	var ordered := []
+	for batch in batches:
+		var base: int = batch[0].decode_s32(8)
+		for i in counts[batch[3]]:
+			var z := camera.basis.z.dot(centers[base+i]-camera.origin)
+			ordered.append([z,ordered.size(),batch,base+i])
+	ordered.sort_custom(func(a,b): return a[0]<b[0] or (a[0]==b[0] and a[1]<b[1]))
+	return ordered
+
+func _issue(list: int, camera := Transform3D.IDENTITY):
 	rd.draw_list_bind_render_pipeline(list,pipeline)
+	if family in SORTED and capacity > 1:
+		var previous := RID()
+		for item in _ordered(camera):
+			var batch: Array = item[2]
+			if previous != batch[4]:
+				previous = batch[4]
+				rd.draw_list_bind_uniform_set(list,previous,0)
+			var push: PackedByteArray = batch[0].duplicate()
+			push.encode_s32(8,item[3])
+			rd.draw_list_set_push_constant(list,push,16)
+			rd.draw_list_draw(list,false,1,batch[1])
+		return
 	for batch in batches:
 		var n := counts[batch[3]]
 		if n == 0: continue
@@ -402,3 +446,19 @@ func _notification(what: int):
 func upload_lightmap(data: PackedByteArray):
 	if rd.texture_update(light,0,data) != OK: push_error("Lightmap upload failed")
 	for layer in layers.values(): layer.upload_lightmap(data)
+
+# Main thread. Retain only opted-in surfaces, indexed by instance ID and surface.
+func update_light_uv(obj: MeshInstance3D, surface: int, uv: PackedVector2Array) -> bool:
+	if not is_instance_valid(obj): return false
+	var part: Array = relight.get([obj.get_instance_id(),surface],[])
+	if part.is_empty() or uv.size()!=part[3]: return false
+	var data: PackedFloat32Array = part[1]
+	for j in data.size()/16:
+		var k: int = part[2][j] if part[2]!=null and not part[2].is_empty() else j
+		data[j*16+10] = uv[k].x
+		data[j*16+11] = uv[k].y
+	RenderingServer.call_on_render_thread(_patch_light.bind(part[0],data.to_byte_array()))
+	return true
+
+func _patch_light(offset: int, data: PackedByteArray):
+	if rd.buffer_update(mesh_buffer,offset,data.size(),data)!=OK: push_error("Light UV upload failed")

@@ -2,7 +2,7 @@
 
 [English](README.md) · 한국어
 
-[0.13.0 · 정적 조명](LIGHT.md) · `iris_light_uv2`
+[0.14.0 · 정적 조명](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부만 지원합니다.
 
