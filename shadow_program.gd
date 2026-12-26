@@ -1,4 +1,6 @@
 extends RefCounted
+var settings: RefCounted
+var overrides := {}
 ## Narrow raster adapter. Only legacy shadow pairs with a material and optional noise
 ## sampler and up to two RGBA outputs are supported. No substitution on failure.
 var vertex := ""
@@ -18,6 +20,9 @@ func read(path: String, dimension := 0) -> bool:
 	blocks.clear()
 	error = ""
 	var pack := preload("pack.gd").new()
+	if settings and settings.path == path:
+		pack.settings = settings
+		pack.overrides = overrides
 	if pack.archive.open(path) != OK:
 		error = "Cannot open shadow ZIP"
 		return false

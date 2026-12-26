@@ -2,6 +2,8 @@
 
 [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [Nederlands](README.nl.md)
 
+[0.18.0 · Shader settings](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · Terrain and shadows](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · Geometry textures](SAMPLERS.md) · `terrain_draw_probe.gd`

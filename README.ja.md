@@ -2,6 +2,8 @@
 
 [English](README.md) · 日本語
 
+[0.18.0 · シェーダー設定](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · 地形と影の連携](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · ジオメトリ用テクスチャ](SAMPLERS.md) · `terrain_draw_probe.gd`

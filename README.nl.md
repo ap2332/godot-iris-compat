@@ -2,6 +2,8 @@
 
 [English](README.md) · Nederlands
 
+[0.18.0 · Shaderinstellingen](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · Terrein en schaduwen](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · Geometrietexturen](SAMPLERS.md) · `terrain_draw_probe.gd`

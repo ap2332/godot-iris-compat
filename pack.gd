@@ -1,4 +1,6 @@
 extends RefCounted
+var settings: RefCounted
+var overrides := {}
 ## Trusted archives only. Index names first; decompress only reachable shader files.
 var error := ""
 var files := {}
@@ -67,6 +69,9 @@ func read_passes(dimension: int) -> Dictionary:
 		options.parse(properties,directory.trim_prefix("shaders/"))
 		for path in ["shaders/settings.glsl","shaders/lib/settings.glsl"]:
 			if files.has(path): options.collect(archive.read_file(path).get_string_from_utf8())
+		if settings and settings.valid(overrides):
+			for key in overrides:
+				if overrides[key] in ["true","false"]: options.defaults[key] = overrides[key]=="true"
 	var linker := preload("varyings.gd").new()
 	var preserve := RegEx.new()
 	preserve.compile(r"\bconst\s+bool\s+colortex([0-9]+)Clear\s*=\s*(true|false)\s*;")
@@ -207,6 +212,7 @@ func expand(path: String, stack: Array) -> String:
 			error = "Reachable sources exceed 4 MiB"
 			return ""
 		files[path] = bytes.get_string_from_utf8()
+		if settings: files[path] = settings.patch(path,files[path],overrides)
 	expanded -= len(files[path]) + 1
 	if expanded < 0:
 		error = "Include expansion exceeds 16M characters"

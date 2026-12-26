@@ -2,6 +2,8 @@
 
 [English](README.md) · 简体中文
 
+[0.18.0 · 光影包设置](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · 地形与阴影衔接](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · 几何纹理绑定](SAMPLERS.md) · `terrain_draw_probe.gd`

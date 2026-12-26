@@ -1,4 +1,6 @@
 extends RefCounted
+var settings: RefCounted
+var overrides := {}
 ## Immutable local mesh data; instance transforms and colors stream separately.
 var options := preload("options.gd").new()
 var mesh_buffer: RID
@@ -53,6 +55,9 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 	path = zip
 	family = kind
 	var pack := preload("pack.gd").new()
+	if settings and settings.path == zip:
+		pack.settings = settings
+		pack.overrides = overrides
 	if pack.archive.open(zip) != OK: return false
 	pack.remaining = 4194304
 	pack.expanded = 16777216
@@ -120,6 +125,8 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 		for label in ["entities","skybasic"]+AFTER_ENTITIES:
 			if not needed.has(label): continue
 			var child: RefCounted = get_script().new()
+			child.settings = settings
+			child.overrides = overrides
 			if not await child.setup(scene,zip,capture,label,layout_ids):
 				error = "gbuffers_"+label+": "+child.error
 				return false

@@ -2,6 +2,8 @@
 
 [English](README.md) · 한국어
 
+[0.18.0 · 셰이더 설정](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · 지형과 그림자](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · 지오메트리 텍스처](SAMPLERS.md) · `terrain_draw_probe.gd`

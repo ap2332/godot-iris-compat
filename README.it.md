@@ -2,6 +2,8 @@
 
 [English](README.md) · Italiano
 
+[0.18.0 · Impostazioni shader](SETTINGS.md) · `settings_panel.gd`
+
 [0.17.0 · Terreno e ombre](BRIDGE.md) · Complementary Reimagined / Unbound
 
 [0.16.0 · Texture della geometria](SAMPLERS.md) · `terrain_draw_probe.gd`

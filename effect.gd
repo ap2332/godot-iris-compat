@@ -1,4 +1,6 @@
 extends CompositorEffect
+var settings: RefCounted
+var overrides := {}
 
 const Pack = preload("pack.gd")
 signal loaded(message: String, success: bool)
@@ -30,6 +32,8 @@ var shadow_path := ""
 func capture_terrain(scene: Node) -> bool:
 	if shadow_path.is_empty() or terrain or not programs.is_empty(): return false
 	var adapter := preload("terrain.gd").new()
+	adapter.settings = settings
+	adapter.overrides = overrides.duplicate()
 	if not await adapter.setup(scene,shadow_path,shadow_capture):
 		push_error("Terrain setup: "+adapter.error)
 		return false
@@ -43,6 +47,8 @@ func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vect
 	shadow_capture = preload("shadow.gd").new()
 	if not shadow_zip.is_empty():
 		var adapter := preload("shadow_program.gd").new()
+		adapter.settings = settings
+		adapter.overrides = overrides.duplicate()
 		if not adapter.read(shadow_zip):
 			print("Shadow program: ",adapter.error)
 			shadow_capture = null
@@ -101,6 +107,9 @@ func _init() -> void:
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 	var pack := Pack.new()
+	if settings and settings.path == path:
+		pack.settings = settings
+		pack.overrides = overrides.duplicate()
 	var bindings := {}
 	for name in external:
 		var slot := -100 - bindings.size()
