@@ -36,3 +36,7 @@ godot --headless --script iris/settings_probe.gd -- PACK.zip
 ```
 
 The probe prints the file name, candidate count, page count, valid/total profiles and label count. It does not compile shaders.
+
+## Java text formatting · 0.18.1
+
+The panel reads the 16 legacy colors (§0–§f), bold (§l), italic (§o), underline (§n), strike (§m), obfuscation (§k) and reset (§r). A new color clears the active styles. Labels use Godot theme fonts with shadows. The obfuscation effect substitutes random letters. Font metrics can differ from Minecraft. The renderer inserts literal text, not BBCode. Run `godot --headless --script iris/mc_text_test.gd` to test the parser.

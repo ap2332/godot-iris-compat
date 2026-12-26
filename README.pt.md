@@ -2,7 +2,7 @@
 
 [English](README.md) · Português
 
-[0.18.0 · Configurações de shaders](SETTINGS.md) · `settings_panel.gd`
+[0.18.1 · Configurações de shaders](SETTINGS.md) · `settings_panel.gd`
 
 [0.17.0 · Terreno e sombras](BRIDGE.md) · Complementary Reimagined / Unbound
 

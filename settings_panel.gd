@@ -5,7 +5,9 @@ var model: RefCounted
 var draft := {}
 var trail := [""]
 var body := VBoxContainer.new()
-var title := Label.new()
+const Caption = preload("mc_text.gd")
+const Choice = preload("mc_choice.gd")
+var title := Caption.new()
 var scroll := ScrollContainer.new()
 var note := Label.new()
 
@@ -33,9 +35,6 @@ func _ready():
 	col.add_child(bar)
 	_button(bar," ‹ Back ",back)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.modulate = Color("8de8d1")
 	bar.add_child(title)
 	_button(bar," Close ",hide)
 	col.add_child(HSeparator.new())
@@ -90,19 +89,20 @@ func refresh():
 		child.queue_free()
 	scroll.scroll_vertical = 0
 	var page: String = trail.back()
-	title.text = model.path.get_file() if page=="" else label_for("screen.",page)
+	title.display("§b"+model.path.get_file() if page=="" else label_for("screen.",page),true)
 	note.text = "Preview controls   /   Some settings require unsupported passes"
 	if page=="" and not model.profiles.is_empty():
-		var presets := OptionButton.new()
-		presets.add_item("Quality preset…")
-		for p in model.profiles: presets.add_item(label_for("profile.",p))
+		var presets := Choice.new()
+		var names := ["Quality preset…"]
+		for p in model.profiles: names.append(label_for("profile.",p))
+		presets.setup(names,0)
 		presets.item_selected.connect(preset)
 		body.add_child(presets)
 	for key in model.pages[page]:
 		if key.begins_with("["):
 			var sub: String = key.trim_prefix("[").trim_suffix("]")
 			if sub in model.pages and sub not in trail:
-				_button(body,label_for("screen.",sub)+"    ›",enter.bind(sub))
+				Choice.caption(_button(body,"",enter.bind(sub)),label_for("screen.",sub)+"§r    ›")
 		elif key=="*":
 			for name in model.fields:
 				var linked := false
@@ -117,12 +117,12 @@ func field(key: String):
 	var index := values.find(draft.get(key,spec.base))
 	var row := HBoxContainer.new()
 	body.add_child(row)
-	var label := Label.new()
-	label.text = label_for("option.",key)
+	var label := Caption.new()
+	label.display(label_for("option.",key))
 	label.tooltip_text = key+"\n"+model.labels.get("option."+key+".comment","")
 	label.mouse_filter = MOUSE_FILTER_STOP
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.size_flags_vertical = SIZE_SHRINK_CENTER
 	row.add_child(label)
 	if values == PackedStringArray(["false","true"]):
 		var toggle := CheckButton.new()
@@ -135,16 +135,17 @@ func field(key: String):
 		slider.max_value = values.size()-1
 		slider.value = index
 		row.add_child(slider)
-		var readout := Label.new()
+		var readout := Caption.new()
 		readout.custom_minimum_size.x = 62
-		readout.text = values[index]
+		readout.display(model.labels.get("value."+key+"."+values[index],values[index]))
 		row.add_child(readout)
 		slider.value_changed.connect(func(i):
 			draft[key] = values[int(i)]
-			readout.text = draft[key])
+			readout.display(model.labels.get("value."+key+"."+draft[key],draft[key])))
 	else:
-		var menu := OptionButton.new()
-		for v in values: menu.add_item(model.labels.get("value."+key+"."+v,v))
-		menu.select(index)
+		var menu := Choice.new()
+		var names := []
+		for v in values: names.append(model.labels.get("value."+key+"."+v,v))
+		menu.setup(names,index)
 		menu.item_selected.connect(func(i): draft[key] = values[i])
 		row.add_child(menu)

@@ -2,7 +2,7 @@
 
 [English](README.md) · 한국어
 
-[0.18.0 · 셰이더 설정](SETTINGS.md) · `settings_panel.gd`
+[0.18.1 · 셰이더 설정](SETTINGS.md) · `settings_panel.gd`
 
 [0.17.0 · 지형과 그림자](BRIDGE.md) · Complementary Reimagined / Unbound
 

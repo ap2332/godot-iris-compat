@@ -2,7 +2,7 @@
 
 [English](README.md) · Русский
 
-[0.18.0 · Настройки шейдеров](SETTINGS.md) · `settings_panel.gd`
+[0.18.1 · Настройки шейдеров](SETTINGS.md) · `settings_panel.gd`
 
 [0.17.0 · Ландшафт и тени](BRIDGE.md) · Complementary Reimagined / Unbound
 
