@@ -1,4 +1,4 @@
-# ![2332's Godot-Iris Compat Layer](docs/assets/wordmark.svg)
+# ![2332's Godot-Iris Compat Layer](docs/assets/2332s-wordmark.svg)
 
 [English](README.md) · Português
 
