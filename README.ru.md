@@ -1,4 +1,4 @@
-# Godot Iris Compat · experimental post-processing
+# ![2332 Godot-Iris Compat Layer](docs/assets/wordmark.svg)
 
 [English](README.md) · Русский
 
