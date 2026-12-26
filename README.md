@@ -23,6 +23,12 @@ Set `fx.enabled = false` to bypass. Call `load_zip` again to replace the pack. C
 
 **Trusted ZIPs only.** Shader code runs directly on your GPU. There is no sandbox or execution timeout. Source limits are checked after ZIP decompression; avoid untrusted archives.
 
+## Version 0.2.0 · dimensions and color targets
+
+`fx.load_zip(path, -1, 0)` runs the normal chain. The last argument selects world0, world-1 or world1 by numeric ID. A dimension with fragment files takes precedence over the root; stages are never mixed across directories. Use `fx.load_zip(path, 1)` for **final-only preview** when final.fsh declares a single colortex1 input. This explicitly substitutes Godot scene color for that slot, skipping all composite stages; it is not full pack rendering. Preview never activates automatically.
+
+Static DRAWBUFFERS and RENDERTARGETS lists map gl_FragData slots to colortex0–15. Targets are viewport-sized RGBA16F, allocated on first write, independently flipped; each auxiliary input must be produced earlier in the same frame. Unused allocations persist until viewport buffers are reset. Different conditional target lists are rejected rather than guessed. MC_VERSION=12104 and MC_RENDER_QUALITY=1.0 are fixed compatibility defines, not auto-detected.
+
 ## Supported profile
 
 Use forward-slash paths from the ZIP root. `shaders/composite.fsh`, `composite1.fsh` … `composite99.fsh` (numeric order), then `shaders/final.fsh`; any subset. Example `shaders/final.fsh`:
@@ -37,10 +43,10 @@ void main() {
 }
 ```
 
-- Literal quoted includes relative to the source or `/` for `shaders/`, `.glsl` and `.fsh` only. Includes expand before conditionals. 1 MiB source limit, 24 levels.
-- `colortex0`, `texcoord` (top-left origin), approximate `gl_FragCoord.xy`, `texture2D`, `gl_FragColor` or `gl_FragData[0]`. Float `viewWidth`, `viewHeight`, `frameTimeCounter` (engine uptime); int `frameCounter` (active callbacks). Declare each uniform separately.
-- `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups after transparent geometry, alternating scene color and one viewport-managed RGBA16F texture (8 bytes/pixel). Odd pass counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
-- No vertex programs, fragment derivatives/discard, depth, MRT, geometry, shadows, properties, custom textures, history or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
+- Literal quoted includes relative to the source or `/` for `shaders/`. Lazy ZIP reads; includes expand before conditionals. 4 MiB unique source, 16M expanded characters, 32 levels.
+- `colortex0`–`colortex15`, `texcoord` or `texCoord` (top-left origin), approximate `gl_FragCoord.xy`, `texture2D`, `texture2DLod`, `gl_FragColor` or `gl_FragData[n]`. Float `aspectRatio`, `viewWidth`, `viewHeight`, `frameTimeCounter` (engine uptime); int `frameCounter` (active callbacks). Declare each uniform separately.
+- `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups after transparent geometry, with one scratch texture for scene color and up to two per auxiliary target (8 bytes/pixel each). Odd scene-write counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
+- No vertex programs, fragment derivatives/discard, depth, dynamic MRT layouts, geometry, shadows, properties, custom textures, history or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
 
 Run loader tests from this folder with `godot --headless --script tests.gd` (editor build). GPU rendering requires a graphical Vulkan session.
 
