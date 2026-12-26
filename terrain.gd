@@ -1,5 +1,12 @@
 extends RefCounted
-## Static opaque mesh snapshot. Camera, shadow transform and uniforms update per frame.
+## Immutable local mesh data; instance transforms and colors stream separately.
+var groups := []
+var capacity := 0
+const Stream = preload("instances.gd")
+var instances_data := Stream.new()
+var instance_buffer: RID
+var counts := PackedInt32Array()
+var initial: Array
 var entities: RefCounted
 var path := ""
 var error := ""
@@ -39,12 +46,25 @@ func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bo
 		if error != "": return false
 	pack.archive.close()
 	var need_entities := false
-	for obj: MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
+	var nodes := scene.find_children("*","GeometryInstance3D",true,false)
+	nodes.sort_custom(func(a,b): return Stream.frozen(a) and not Stream.frozen(b))
+	for obj in nodes:
+		if not (obj is MeshInstance3D or obj is MultiMeshInstance3D): continue
 		if obj.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: continue
-		if not obj.mesh or not obj.is_visible_in_tree() or not obj.get_meta("iris_terrain",true): continue
-		if obj.has_meta("iris_entity_id"): need_entities = true
-		if entity != obj.has_meta("iris_entity_id"): continue
-		for i in obj.mesh.get_surface_count(): _surface(obj,i)
+		if not obj.is_visible_in_tree() or not obj.get_meta("iris_terrain",true): continue
+		var mm: MultiMesh = obj.multimesh if obj is MultiMeshInstance3D else null
+		if obj is MultiMeshInstance3D and (not mm or mm.transform_format != MultiMesh.TRANSFORM_3D or not mm.instance_count): continue
+		var mesh: Mesh = mm.mesh if mm else obj.mesh
+		if not mesh or entity != obj.has_meta("iris_entity_id"): continue
+		var first := batches.size()
+		for i in mesh.get_surface_count(): _surface(obj,mesh,i)
+		if batches.size() > first:
+			var limit := mm.instance_count if mm else 1
+			groups.append([weakref(obj),mm,limit])
+			capacity += limit
+	if not entity:
+		for obj in scene.find_children("*","GeometryInstance3D",true,false):
+			if (obj is MeshInstance3D or obj is MultiMeshInstance3D) and obj.has_meta("iris_entity_id") and obj.is_visible_in_tree() and obj.get_meta("iris_terrain",true) and obj.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: need_entities = true
 	if not entity and need_entities:
 		entities = get_script().new()
 		if not await entities.setup(scene,zip,capture,true):
@@ -53,6 +73,7 @@ func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bo
 	if batches.is_empty():
 		error = "No eligible opaque triangle meshes"
 		return false
+	initial = instances_data.prepare(groups,capacity)
 	RenderingServer.call_on_render_thread(_upload)
 	return await ready
 
@@ -93,6 +114,8 @@ func translate(src: String, vs: bool) -> String:
 		return header + """
 struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color; };
 layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
+struct Instance { mat4 model; vec4 tint; };
+layout(std430,set=0,binding=6) readonly buffer Instances { Instance bodies[]; };
 layout(push_constant) uniform Start { ivec4 index; } draw;
 vec4 irisVertex, irisColor, irisMultiTexCoord0, irisMultiTexCoord1, mc_Entity;
 vec3 irisNormal;
@@ -103,9 +126,12 @@ vec4 irisProject(){return gbufferProjection*gbufferModelView*irisVertex;}
 void main(){
  entityId=draw.index.y;
  Point p=points[gl_VertexIndex+draw.index.x];
- irisVertex=vec4(p.posId.xyz-cameraPosition,1.);
+ Instance body=bodies[draw.index.z+gl_InstanceIndex];
+ irisVertex=body.model*vec4(p.posId.xyz,1.);
+ irisVertex.xyz-=cameraPosition;
  mc_Entity=vec4(p.posId.w,0.,0.,0.);
- irisColor=p.color; irisNormal=p.normal.xyz;
+ irisColor=p.color*body.tint;
+ irisNormal=normalize(transpose(inverse(mat3(body.model)))*p.normal.xyz);
  irisMultiTexCoord0=vec4(p.uvLight.xy,0.,1.);
  irisMultiTexCoord1=vec4(p.uvLight.zw,0.,1.);
  terrainMain();
@@ -122,18 +148,17 @@ void main(){
 		src = re.sub(src,"terrain%d" % i,true)
 	return header + "#define texture2D texture\n" + src
 
-func _surface(obj: MeshInstance3D, i: int):
-	if obj.mesh is ArrayMesh and obj.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: return
-	var material := obj.get_active_material(i)
+func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
+	if mesh is ArrayMesh and mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: return
+	var material := obj.material_override
+	if not material: material = obj.get_active_material(i) if obj is MeshInstance3D else mesh.surface_get_material(i)
 	var mat := material as BaseMaterial3D
 	if material and (not mat or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED): return
-	var a := obj.mesh.surface_get_arrays(i)
+	var a := mesh.surface_get_arrays(i)
 	if a[Mesh.ARRAY_NORMAL] == null: return
 	var indices = a[Mesh.ARRAY_INDEX]
 	var count: int = indices.size() if indices != null and not indices.is_empty() else a[Mesh.ARRAY_VERTEX].size()
 	var start := vertices.size()/16
-	var tr := obj.global_transform
-	var normal_matrix := tr.basis.inverse().transposed()
 	var tint := mat.albedo_color if mat else Color.WHITE
 	var id := float(obj.get_meta("iris_block_id",0))
 	var light: Vector2 = obj.get_meta("iris_light_uv",Vector2(.03125,.96875))
@@ -141,8 +166,8 @@ func _surface(obj: MeshInstance3D, i: int):
 	data.resize(count*16)
 	for j in count:
 		var k: int = indices[j] if indices != null and not indices.is_empty() else j
-		var p: Vector3 = tr * a[Mesh.ARRAY_VERTEX][k]
-		var n: Vector3 = (normal_matrix * a[Mesh.ARRAY_NORMAL][k]).normalized()
+		var p: Vector3 = a[Mesh.ARRAY_VERTEX][k]
+		var n: Vector3 = a[Mesh.ARRAY_NORMAL][k]
 		var uv: Vector2 = a[Mesh.ARRAY_TEX_UV][k] if a[Mesh.ARRAY_TEX_UV] != null else Vector2.ZERO
 		var c := tint
 		if mat and mat.vertex_color_use_as_albedo and a[Mesh.ARRAY_COLOR] != null: c *= a[Mesh.ARRAY_COLOR][k]
@@ -152,7 +177,21 @@ func _surface(obj: MeshInstance3D, i: int):
 		data[b+8]=uv.x; data[b+9]=uv.y; data[b+10]=light.x; data[b+11]=light.y
 		data[b+12]=c.r; data[b+13]=c.g; data[b+14]=c.b; data[b+15]=c.a
 	vertices.append_array(data)
-	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),0,0]).to_byte_array(),count,mat.albedo_texture if mat else null])
+	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,0]).to_byte_array(),count,mat.albedo_texture if mat else null,groups.size()])
+
+func snapshot() -> Array:
+	return instances_data.delta()
+
+func stream() -> bool:
+	var packet := snapshot()
+	var other: Array = entities.snapshot() if entities else []
+	if packet.is_empty() or (entities and other.is_empty()): return false
+	RenderingServer.call_on_render_thread(_apply.bind(packet,other))
+	return true
+
+func _apply(packet: Array, other: Array):
+	if not instances_data.apply(rd,instance_buffer,counts,packet): push_error("Instance upload failed")
+	if entities: entities._apply(other,[])
 
 func _upload():
 	rd = RenderingServer.get_rendering_device()
@@ -178,6 +217,13 @@ func _init_gpu() -> bool:
 	var mesh := rd.storage_buffer_create(data.size(),data)
 	owned.append(mesh)
 	var common: Array[RDUniform] = [_binding(0,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[mesh])]
+	if initial.is_empty(): return false
+	instance_buffer = rd.storage_buffer_create(initial[0].size(),initial[0])
+	if not instance_buffer.is_valid(): return false
+	owned.append(instance_buffer)
+	counts = initial[1]
+	initial.clear()
+	common.append(_binding(6,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[instance_buffer]))
 	for slot in blocks:
 		var buf := rd.uniform_buffer_create(blocks[slot].bytes.size())
 		owned.append(buf)
@@ -267,9 +313,11 @@ func _update(values: Dictionary):
 func _issue(list: int):
 	rd.draw_list_bind_render_pipeline(list,pipeline)
 	for batch in batches:
-		rd.draw_list_bind_uniform_set(list,batch[3],0)
+		var n := counts[batch[3]]
+		if n == 0: continue
+		rd.draw_list_bind_uniform_set(list,batch[4],0)
 		rd.draw_list_set_push_constant(list,batch[0],16)
-		rd.draw_list_draw(list,false,1,batch[1])
+		rd.draw_list_draw(list,false,n,batch[1])
 
 func _notification(what: int):
 	if what == NOTIFICATION_PREDELETE and rd:

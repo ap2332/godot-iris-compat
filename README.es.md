@@ -26,3 +26,5 @@ Incluye contenido generado por IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0b
 0.8.0 · Miniature 2.19 — Prueba de sombras, compatibilidad parcial. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — Terreno y entidades estáticas con sombras; soporte parcial. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [Mallas, instancias y sombras dinámicas; compatibilidad parcial](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

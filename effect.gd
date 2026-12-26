@@ -437,3 +437,12 @@ func _dispatch(program: Array, uniforms: Array[RDUniform], size: Vector2i) -> vo
 	rd.compute_list_bind_uniform_set(list, bindings, 0)
 	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
 	rd.compute_list_end()
+
+## Main thread after movement. Queues instance data only; shadows are separate.
+func refresh_geometry() -> bool:
+	return terrain != null and terrain.stream()
+
+## ZIP shadows only. Await before another refresh; use refresh_shadows for topology changes.
+func refresh_casters() -> bool:
+	if not shadow_capture: return false
+	return await shadow_capture.stream()

@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.9.1 · prerequisites
+## 0.10.0 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -107,8 +107,21 @@ if not await fx.capture_terrain(self): return
 fx.load_zip(path)
 ```
 
-This snapshots visible opaque MeshInstance3D triangle surfaces with normals and BaseMaterial3D or no material. ShaderMaterial and transparent surfaces stay native. Set metadata before capture: iris_terrain=false excludes a mesh; iris_entity_id selects gbuffers_entities instead of gbuffers_terrain; iris_block_id sets mc_Entity.x; iris_light_uv is a normalized Vector2 (block, sky). Uses a generated 16×16 light ramp, not Minecraft lighting. At least one terrain mesh is required. Set worldTime, fogColor, skyColor, screenBrightness and eyeBrightnessSmooth via set_uniforms as appropriate.
+This snapshots visible opaque MeshInstance3D and 3D MultiMeshInstance3D triangle surfaces with normals and BaseMaterial3D or no material. ShaderMaterial and transparent surfaces stay native. Set metadata before capture: iris_terrain=false excludes a mesh; iris_entity_id selects gbuffers_entities instead of gbuffers_terrain; iris_block_id sets mc_Entity.x; iris_light_uv is a normalized Vector2 (block, sky). Uses a generated 16×16 light ramp, not Minecraft lighting. At least one terrain mesh is required. Set worldTime, fogColor, skyColor, screenBrightness and eyeBrightnessSmooth via set_uniforms as appropriate.
 
-At runtime the single camera updates, but mesh transforms and materials are static. refresh_shadows only updates casters. Recreate the effect after changing geometry or the archive. No skinned meshes, MultiMesh receivers, pack water/sky, or full pack semantics. Fixed DRAWBUFFERS:067, RGBA16F and D32, shared depth, camera-relative shadow matrix. The pre-transparent merge preserves native pixels when the pack has no visible fragment. Godot still renders the scene and applies its own post-processing.
+The camera updates automatically. Transforms stay fixed until explicitly refreshed. refresh_shadows only updates casters. Recreate the effect after changing geometry or the archive. No skinned meshes, pack water/sky, or full pack semantics. Fixed DRAWBUFFERS:067, RGBA16F and D32, shared depth, camera-relative shadow matrix. The pre-transparent merge preserves native pixels when the pack has no visible fragment. Godot still renders the scene and applies its own post-processing.
 
 GPU check: `godot --script iris/terrain_test.gd -- ../packs/miniature-shader.zip`. The fixture turns off native shadows and uses a different native material color as a control.
+
+## Instance streaming
+
+After the opaque geometry setup above, call on the main thread after movement (Miniature 2.19 subset). Do not overlap caster updates:
+
+```gdscript
+if not fx.refresh_geometry(): return # queues terrain + entities
+if not await fx.refresh_casters(): return # redraws both ZIP shadow layers
+```
+
+Each surface uses one instanced draw with local vertices, inverse-transpose normals and an 80-byte transform/tint record per allocated instance. 3D MultiMesh supports visible_instance_count, instance colors and transforms, not custom data. Only initially visible objects are registered. Set iris_static=true before capture on permanently fixed meshes to exclude their records from updates, including visibility changes. The maps are still rasterized each refresh. CPU reads dynamic transforms, not vertex arrays. Keep the same mesh, material, MultiMesh resource, ID, light and capacity. Recreate the effect for structural changes. For a complete caster rescan only, use refresh_shadows(scene). No general shaderpack SSBO or compute support.
+
+GPU regression: `godot --script iris/instances_test.gd -- ../packs/miniature-shader.zip`. Checks instance selection, color, parent/child movement, shadow response and retained vertex buffer.

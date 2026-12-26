@@ -26,3 +26,5 @@ func _ready():
 0.8.0 · Miniature 2.19 — Тест теней, частичная поддержка. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — Тени на статическом ландшафте и объектах, частичная поддержка. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [Движущиеся объекты, экземпляры и тени; частичная поддержка](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

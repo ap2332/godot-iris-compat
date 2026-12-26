@@ -26,3 +26,5 @@ func _ready():
 0.8.0 · Miniature 2.19 — 原包阴影测试，非完整兼容. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — 地形与实体接收原包阴影，仅静态网格，非完整兼容. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [动态网格、实例与阴影；仅部分兼容](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

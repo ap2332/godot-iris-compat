@@ -26,3 +26,5 @@ AI 生成コンテンツを含みます。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LI
 0.8.0 · Miniature 2.19 — 影のテスト、部分対応. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — 静的な地形とエンティティの影、部分対応. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [動的なメッシュ、インスタンスと影（部分対応）](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

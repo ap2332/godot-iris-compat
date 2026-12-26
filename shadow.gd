@@ -23,6 +23,15 @@ void main(){
  normal = vec4(normalize(cross(dFdx(lightPos),dFdy(lightPos)))*0.5+0.5,1.0);
 }
 """
+var casters := []
+var capacity := 0
+const Stream = preload("instances.gd")
+var instances_data := Stream.new()
+var packet := []
+var counts := PackedInt32Array()
+var persistent := []
+var cached_sets := {}
+var transforms: RID
 var program: RefCounted
 var state_buffers := {}
 var material_sampler: RID
@@ -55,12 +64,28 @@ func capture(scene: Node, light: DirectionalLight3D, center: Vector3, radius: fl
 func refresh(scene: Node) -> bool:
 	if busy or extent <= 0: return false
 	busy = true
+	casters.clear()
+	capacity = 0
+	batches.clear()
+	materials.clear()
 	var radius := extent
 	var groups := [{}, {}]
-	for kind in ["MeshInstance3D", "MultiMeshInstance3D"]:
-		for obj: GeometryInstance3D in scene.find_children("*",kind,true,false):
+	var nodes := scene.find_children("*","GeometryInstance3D",true,false)
+	if program: nodes.sort_custom(func(a,b): return Stream.frozen(a) and not Stream.frozen(b))
+	for obj in nodes:
+		if obj is MeshInstance3D or obj is MultiMeshInstance3D:
 			if not obj.is_visible_in_tree() or obj.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: continue
-			var transform := view * obj.global_transform
+			if program:
+				var multi: MultiMesh = obj.multimesh if obj is MultiMeshInstance3D else null
+				if obj is MultiMeshInstance3D and (not multi or multi.transform_format != MultiMesh.TRANSFORM_3D or not multi.instance_count): continue
+				var source: Mesh = multi.mesh if multi else obj.mesh
+				if not source: continue
+				var limit := multi.instance_count if multi else 1
+				_append(groups,obj,source,Transform3D.IDENTITY)
+				casters.append([weakref(obj),multi,limit])
+				capacity += limit
+				continue
+			var transform: Transform3D = view * obj.global_transform
 			if obj is MeshInstance3D:
 				if obj.mesh: _append(groups,obj,obj.mesh,transform)
 			else:
@@ -74,9 +99,10 @@ func refresh(scene: Node) -> bool:
 			batches.append([vertices.size(),group[color].size(),PackedFloat32Array([color.r,color.g,color.b,color.a,1/radius,1/radius,0.5/radius,vertices.size()]).to_byte_array(),color.a < 1.0])
 			vertices.append_array(group[color])
 	if vertices.is_empty(): vertices.resize(3) # Empty scene still clears maps.
+	if program: packet = instances_data.prepare(casters,maxi(1,capacity),view)
 	RenderingServer.call_on_render_thread(_render)
 	var success: bool = await finished
-	materials.clear()
+	if not program: materials.clear()
 	busy = false
 	return success
 
@@ -105,8 +131,8 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 			vertices.append_array(packed)
 			var tex := mat.albedo_texture if mat else null
 			if tex: materials.append(tex)
-			var pc := PackedFloat32Array([color.r,color.g,color.b,color.a,1/extent,1/extent,.5/extent,first])
-			batches.append([first,count,pc.to_byte_array(),color.a < 1.,tex.get_rid() if tex else RID()])
+			var pc := PackedFloat32Array([color.r,color.g,color.b,color.a,capacity,1/extent,.5/extent,first])
+			batches.append([first,count,pc.to_byte_array(),color.a < 1.,tex.get_rid() if tex else RID(),casters.size()])
 			continue
 		var group: Dictionary = groups[1 if color.a < 1.0 else 0]
 		if not group.has(color): group[color] = PackedVector3Array()
@@ -132,7 +158,7 @@ func _render():
 	rd = RenderingServer.get_rendering_device()
 	var ok := rd != null and _draw()
 	vertices.clear()
-	batches.clear()
+	if not program: batches.clear()
 	call_deferred("emit_signal", "finished", ok)
 
 var shader: RID
@@ -151,6 +177,23 @@ func _compile() -> bool:
 	owned.append(shader)
 	return shader.is_valid()
 
+# Fixed meshes and light volume. Stream transforms without rebuilding vertices.
+func stream() -> bool:
+	if busy or not program or cached_sets.is_empty(): return false
+	var update := instances_data.delta()
+	if update.is_empty(): return false
+	busy = true
+	RenderingServer.call_on_render_thread(_redraw.bind(update))
+	var success: bool = await finished
+	busy = false
+	return success
+
+func _redraw(update: Array):
+	var ok := instances_data.apply(rd,transforms,counts,update)
+	for layer in [1,0]:
+		if ok: ok = _pass(cached_sets,framebuffers[layer],layer == 1)
+	call_deferred("emit_signal","finished",ok)
+
 func _draw() -> bool:
 	if not shader.is_valid() and not _compile(): return false
 	var data := vertices.to_byte_array()
@@ -162,7 +205,20 @@ func _draw() -> bool:
 	u.add_id(buffer)
 	var sets := {}
 	if program:
-		var state_bindings: Array[RDUniform] = [u]
+		cached_sets.clear()
+		for old in persistent: rd.free_rid(old)
+		persistent = [buffer]
+		if packet.is_empty(): return false
+		transforms = rd.storage_buffer_create(packet[0].size(),packet[0])
+		if not transforms.is_valid(): return false
+		persistent.append(transforms)
+		counts = packet[1]
+		packet.clear()
+		var instances := RDUniform.new()
+		instances.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+		instances.binding = 6
+		instances.add_id(transforms)
+		var state_bindings: Array[RDUniform] = [u,instances]
 		for slot in program.blocks:
 			var bytes: PackedByteArray = program.blocks[slot].encode(values)
 			if not state_buffers.has(slot):
@@ -186,7 +242,6 @@ func _draw() -> bool:
 			if sets.has(key): continue
 			var texture := RenderingServer.texture_get_rd_texture(key) if key.is_valid() else white
 			if not texture.is_valid():
-				rd.free_rid(buffer)
 				return false
 			var sampler := RDUniform.new()
 			sampler.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
@@ -203,7 +258,8 @@ func _draw() -> bool:
 	for layer in [1,0]:
 		if not success: break
 		success = _pass(sets,framebuffers[layer],layer == 1)
-	rd.free_rid(buffer)
+	if not program: rd.free_rid(buffer)
+	elif success: cached_sets = sets
 	return success
 
 func _allocate():
@@ -243,14 +299,17 @@ func _pass(sets: Dictionary, fb: RID, opaque: bool) -> bool:
 	rd.draw_list_bind_render_pipeline(list,pipeline)
 	for batch in batches:
 		if opaque and batch[3]: continue
+		var n := counts[batch[5]] if program else 1
+		if n == 0: continue
 		rd.draw_list_bind_uniform_set(list,sets[batch[4] if program else RID()],0)
 		rd.draw_list_set_push_constant(list,batch[2],32)
-		rd.draw_list_draw(list,false,1,batch[1])
+		rd.draw_list_draw(list,false,n,batch[1])
 	rd.draw_list_end()
 	return true
 
 func _notification(what: int):
 	if what == NOTIFICATION_PREDELETE and rd:
+		for old in persistent: rd.free_rid(old)
 		owned.reverse()
 		for rid in owned:
 			if rid.is_valid(): rd.free_rid(rid)

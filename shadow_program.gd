@@ -65,19 +65,24 @@ func translate(text: String, vs: bool) -> String:
 	text = re.sub(text,"void irisEntry(")
 	if vs:
 		re.compile(r"\battribute\s+vec4\s+mc_Entity\s*;")
-		text = re.sub(text,"").replace("gl_MultiTexCoord0","irisUV").replace("gl_Color","state.color").replace("ftransform()","irisTransform()")
+		text = re.sub(text,"").replace("gl_MultiTexCoord0","irisUV").replace("gl_Color","irisTint").replace("ftransform()","irisTransform()")
 		re.compile(r"\bgl_TextureMatrix\s*\[\s*0\s*\]")
 		return """#version 450
 layout(std430,set=0,binding=0) readonly buffer Geometry { float xyz[]; };
+struct Body { mat4 model; vec4 tint; };
+layout(std430,set=0,binding=6) readonly buffer Bodies { Body bodies[]; };
+vec4 irisTint;
 layout(push_constant) uniform State { vec4 color; vec4 scale; } state;
 vec4 irisUV, mc_Entity;
 vec4 irisTransform(){
  int i = 6*(gl_VertexIndex+int(state.scale.w));
- return vec4(xyz[i]*state.scale.x,xyz[i+1]*state.scale.y,-2.*xyz[i+2]*state.scale.z,1.);
+ vec4 p=bodies[gl_InstanceIndex+int(state.scale.x)].model*vec4(xyz[i],xyz[i+1],xyz[i+2],1.);
+ return vec4(p.xy*state.scale.y,-2.*p.z*state.scale.z,1.);
 }
 """ + re.sub(text,"mat4(1.)",true) + """
 void main(){
  int i = 6*(gl_VertexIndex+int(state.scale.w));
+ irisTint=state.color*bodies[gl_InstanceIndex+int(state.scale.x)].tint;
  irisUV=vec4(xyz[i+3],xyz[i+4],0.,1.);
  mc_Entity=vec4(xyz[i+5],0.,0.,0.);
  irisEntry();

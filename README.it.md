@@ -26,3 +26,5 @@ Include contenuti generati dall’IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE
 0.8.0 · Miniature 2.19 — Test delle ombre, supporto parziale. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — Terreno ed entità statiche con ombre, supporto parziale. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [Mesh, istanze e ombre dinamiche; compatibilità parziale](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

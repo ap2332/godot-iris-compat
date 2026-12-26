@@ -26,3 +26,5 @@ Bevat door AI gegenereerde inhoud. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0b
 0.8.0 · Miniature 2.19 — Schaduwtest, gedeeltelijke ondersteuning. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — Statisch terrein en objecten met schaduw, gedeeltelijke ondersteuning. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [Bewegende meshes, instanties en schaduwen; gedeeltelijke ondersteuning](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`

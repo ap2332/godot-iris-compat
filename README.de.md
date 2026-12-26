@@ -26,3 +26,5 @@ Enthält KI-generierte Inhalte. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.
 0.8.0 · Miniature 2.19 — Schattentest, teilweise Unterstützung. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
 
 0.9.0 · Miniature 2.19 — Statisches Gelände und Objekte mit Schatten; teilweise Unterstützung. [capture_terrain](README.md#opaque-geometry)
+
+0.10.0 · Miniature 2.19 — [Bewegte Meshes, Instanzen und Schatten; nur teilweise kompatibel](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
