@@ -2,6 +2,8 @@
 
 [English](README.md) · 한국어
 
+[0.15.0 · 동적 지오메트리 렌더 타깃](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
+
 [0.14.0 · 정적 조명](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부만 지원합니다.

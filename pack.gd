@@ -15,6 +15,9 @@ var persistent := []
 var resources := preload("textures.gd").new()
 var final_vertex := ""
 var raster_terrain := false
+var terrain_ids := []
+const TERRAIN_BASE := -20
+const TERRAIN_DEPTH := -9
 var raster_sky := false
 var bridge := ""
 var blocks := {}
@@ -129,20 +132,27 @@ func _scene_inputs() -> String:
 		produced.append_array(outputs[stage])
 	for id in needed:
 		if id in persistent and id in produced: history.append(id)
-	if raster_terrain and 6 in needed and 7 in needed:
+	if raster_terrain:
 		bridge = "terrain"
-		supplied.merge({"irisLit":-6,"irisNormals":-7,"irisResponse":-8,"irisZ":-9})
-		return translate("""
-/* DRAWBUFFERS:067 */
-uniform sampler2D colortex0, depthtex0, irisLit, irisNormals, irisResponse, irisZ;
+		supplied.irisZ = TERRAIN_DEPTH
+		var code := "/* RENDERTARGETS: " + ",".join(terrain_ids.map(func(i): return str(i))) + " */\n"
+		code += "uniform sampler2D colortex0, depthtex0, irisZ;\n"
+		var body := ""
+		for i in terrain_ids.size():
+			var id: int = terrain_ids[i]
+			history.erase(id)
+			var name := "irisAttachment%d" % id
+			supplied[name] = TERRAIN_BASE-i
+			code += "uniform sampler2D %s;\n" % name
+			var fallback := "texelFetch(colortex0,p,0)" if id == 0 else "vec4(0.)"
+			body += "gl_FragData[%d]=visible?texelFetch(%s,p,0):%s;\n" % [i,name,fallback]
+		code += """
 void main(){
  ivec2 p=ivec2(gl_GlobalInvocationID.xy);
  float z=texelFetch(irisZ,p,0).x;
  bool visible=(z<1. || IRIS_SKY) && z<=texelFetch(depthtex0,p,0).x+0.000002;
- gl_FragData[0]=visible?texelFetch(irisLit,p,0):texelFetch(colortex0,p,0);
- gl_FragData[1]=visible?texelFetch(irisNormals,p,0):vec4(0.);
- gl_FragData[2]=visible?texelFetch(irisResponse,p,0):vec4(0.);
-}""".replace("IRIS_SKY","true" if raster_sky else "false"),"deferred_bridge")
+""".replace("IRIS_SKY","true" if raster_sky else "false")
+		return translate(code+body+"}","deferred_bridge")
 	var reflection := "shaders/program/final.fsh"
 	if 6 in needed and 7 in needed and files.has(reflection) and "reflectivityAndRoughness" in archive.read_file(reflection).get_string_from_utf8():
 		bridge = "normal-reflection"

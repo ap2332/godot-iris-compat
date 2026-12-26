@@ -2,6 +2,8 @@
 
 [English](README.md) · Italiano
 
+[0.15.0 · Destinazioni dinamiche della geometria](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
+
 [0.14.0 · Illuminazione statica](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 Supporto parziale alla post-elaborazione a schermo intero di Iris per Godot 4.5.1 Forward+ / Vulkan.

@@ -2,6 +2,8 @@
 
 [English](README.md) · Français
 
+[0.15.0 · Cibles géométriques dynamiques](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
+
 [0.14.0 · Éclairage statique](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`
 
 Sous-ensemble du post-traitement plein écran Iris pour Godot 4.5.1 Forward+ / Vulkan. Compatibilité partielle.

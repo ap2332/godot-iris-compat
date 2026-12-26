@@ -17,7 +17,10 @@ var entities: RefCounted
 var layers := {}
 var family := "terrain"
 const AFTER_ENTITIES := ["hand","spidereyes","armor_glint","clouds","water","weather"]
-const MRT := {"hand":[0,6,7],"armor_glint":[0],"spidereyes":[0],"terrain":[0,6,7],"entities":[0,6,7],"water":[0,6,7],"clouds":[0,6],"weather":[0],"skybasic":[0]}
+# Physical attachments follow the terrain pass; each layer maps local output
+# locations to that shared layout by logical colortex ID.
+var layout_ids := []
+var writes := []
 
 static func classify(obj: Node) -> String:
 	return obj.get_meta("iris_program","entities" if obj.has_meta("iris_entity_id") else "terrain")
@@ -26,8 +29,10 @@ var path := ""
 var error := ""
 var blocks := {}
 var locations := {}
+var next_location := 0
 var sources := RDShaderSource.new()
 var batches := []
+var stride := 16
 var vertices := PackedFloat32Array()
 var rd: RenderingDevice
 var owned := []
@@ -40,9 +45,9 @@ var size := Vector2i.ZERO
 var shadow: RefCounted
 signal ready(ok: bool)
 
-func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> bool:
+# Use a fresh adapter for each program pair, even for compile-only diagnostics.
+func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 	path = zip
-	shadow = capture
 	family = kind
 	var pack := preload("pack.gd").new()
 	if pack.archive.open(zip) != OK: return false
@@ -51,19 +56,35 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> 
 	for entry in pack.archive.get_files(): pack.files[entry] = null
 	if pack.files.has("shaders/shaders.properties"):
 		options.parse(pack.archive.read_file("shaders/shaders.properties").get_string_from_utf8(),"world0")
+	var base := "shaders/world0/gbuffers_"+family
+	if not pack.files.has(base+".vsh") and not pack.files.has(base+".fsh"):
+		base = "shaders/gbuffers_"+family
 	for ext in ["vsh","fsh"]:
 		var pp := preload("preprocess.gd").new()
-		var src := pp.run(pack.expand("shaders/world0/gbuffers_"+family+"."+ext,[]))
+		var src := pp.run(pack.expand(base+"."+ext,[]))
 		error = pack.error + pp.error
 		if error != "": return false
 		if ext == "vsh": sources.source_vertex = translate(src,true)
 		else:
-			var outputs := pack.targets(src)
-			if outputs.is_empty() and not pack.error: outputs = [0]
-			if outputs != MRT[family]: error = "Unexpected targets for " + family
-			else: sources.source_fragment = translate(src,false)
+			writes = pack.targets(src)
+			error = pack.error
+			if error != "": return false
+			layout_ids = writes.duplicate() if shared.is_empty() else shared
+			if layout_ids.is_empty() or layout_ids.size() > 8:
+				error = "Expected one to eight terrain attachments"
+				return false
+			for id in writes:
+				if id not in layout_ids:
+					error = "Layer requests colortex%d outside terrain layout" % id
+					return false
+			sources.source_fragment = translate(src,false)
 		if error != "": return false
 	pack.archive.close()
+	return true
+
+func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", shared := []) -> bool:
+	shadow = capture
+	if not read_pair(zip,kind,shared): return false
 	var needed := {}
 	var nodes := scene.find_children("*","GeometryInstance3D",true,false)
 	nodes.sort_custom(func(a,b): return Stream.frozen(a) and not Stream.frozen(b))
@@ -88,7 +109,7 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> 
 		for label in ["entities","skybasic"]+AFTER_ENTITIES:
 			if not needed.has(label): continue
 			var child: RefCounted = get_script().new()
-			if not await child.setup(scene,zip,capture,label):
+			if not await child.setup(scene,zip,capture,label,layout_ids):
 				error = "gbuffers_"+label+": "+child.error
 				return false
 			if label == "entities": entities = child
@@ -107,14 +128,26 @@ func translate(src: String, vs: bool) -> String:
 		re.compile(r"\bround\b")
 		src = re.sub(src,"irisLegacyRound",true)
 	var slot := 1 if vs else 2
-	if not vs:
-		re.compile(r"\buniform\s+int\s+entityId\s*;")
+	# Legacy programs can rely on implicit OpenGL matrices. Supply missing
+	# wrapper inputs without duplicating pack uniforms, including grouped names.
+	re.compile(r"\buniform\s+int\s+entityId\s*;")
+	if re.search(src):
 		src = re.sub(src,"")
-	if vs and family in ["weather","skybasic","spidereyes","armor_glint"]:
-		src = "uniform mat4 gbufferProjection, gbufferModelView; uniform vec3 cameraPosition, skyColor;\n"+src
+		re.compile(r"\bentityId\b")
+		src = re.sub(src,"irisDrawEntity",true)
+	if vs:
+		re.compile(r"\b(?:attribute|in)\s+(?:vec[234])\s+(at_tangent|mc_midTexCoord|at_midBlock|mc_Entity)\s*;")
+		for m in re.search_all(src):
+			if m.get_string(1) != "mc_Entity": stride = 24
+		src = re.sub(src,"",true)
+		var required := {"gbufferProjection":"mat4","gbufferModelView":"mat4","cameraPosition":"vec3"}
+		if family == "skybasic": required.skyColor = "vec3"
+		for name in required:
+			re.compile("\\buniform\\s+"+required[name]+"\\s+[^;{}]*\\b"+name+"\\b")
+			if not re.search(src): src = "uniform %s %s;\n" % [required[name],name]+src
 	if not vs and family == "skybasic":
 		src = src.replace("gl_FragCoord","vec4(gl_FragCoord.x,viewHeight-gl_FragCoord.y,gl_FragCoord.zw)")
-	if vs and family == "water":
+	if vs:
 		re.compile(r"\buniform\s+sampler2D\s+lightmap\s*;")
 		src = re.sub(src,"layout(set=0,binding=4) uniform sampler2D lightmap;")
 	var block := preload("uniforms.gd").new()
@@ -126,34 +159,56 @@ func translate(src: String, vs: bool) -> String:
 		block.bytes.resize(16)
 		block.declaration = "vec4 irisPadding;"
 	var header := "#version 450\nlayout(std140,set=0,binding=%d) uniform Scene%d {\n%s};\n" % [slot,slot,block.declaration]
-	re.compile(r"\b(flat\s+)?varying\s+(float|vec[234])\s+(\w+)\s*;")
+	var direction := "out" if vs else "in"
+	# Only standalone interface declarations, never function parameters.
+	re.compile(r"(?m)^[ \t]*((?:flat|smooth|noperspective)\s+)?(?:varying|"+direction+r")\s+(float|int|uint|[iu]?vec[234]|mat[234](?:x[234])?)\s+(\w+(?:\s*,\s*\w+)*)\s*;")
+	var linked := ""
+	var cursor := 0
 	for m in re.search_all(src):
-		var k := m.get_string(2)+" "+m.get_string(3)
-		if vs: locations[k] = locations.size()
-		if not locations.has(k):
-			error = "Unlinked: "+k
-			return ""
-		src = src.replace(m.get_string(),"layout(location=%d) %s%s %s;" % [locations[k],m.get_string(1),"out" if vs else "in",k])
-	header += "layout(location=%d) flat %s int entityId;\n" % [locations.size(),"out" if vs else "in"]
+		linked += src.substr(cursor,m.get_start()-cursor)
+		cursor = m.get_end()
+		var kind := m.get_string(2)
+		var qualifier := m.get_string(1).strip_edges()
+		if qualifier == "smooth": qualifier = ""
+		for item in m.get_string(3).split(","):
+			var field := kind+" "+item.strip_edges()
+			var key := qualifier+" "+field
+			if vs:
+				locations[key] = next_location
+				next_location += kind.substr(3,1).to_int() if kind.begins_with("mat") else 1
+			if not locations.has(key):
+				error = "Unlinked: "+field
+				return ""
+			linked += "layout(location=%d) %s %s %s;\n" % [locations[key],qualifier,direction,field]
+	src = linked + src.substr(cursor)
+	header += "layout(location=%d) flat %s int irisDrawEntity;\n" % [next_location,direction]
 	if vs:
-		re.compile(r"\battribute\s+vec4\s+mc_Entity\s*;")
-		src = re.sub(src,"")
 		re.compile(r"gl_TextureMatrix\s*\[\s*[01]\s*\]")
 		src = re.sub(src,"mat4(1.)",true)
 		re.compile(r"\bvoid\s+main\s*\(")
 		src = re.sub(src,"void terrainMain(")
-		for key in ["NormalMatrix","Normal","Vertex","Color","ModelViewMatrix","MultiTexCoord0","MultiTexCoord1"]:
+		for key in ["ProjectionMatrix","NormalMatrix","Normal","Vertex","Color","ModelViewMatrix","MultiTexCoord0","MultiTexCoord1"]:
 			src = src.replace("gl_"+key,"iris"+key)
 		header += "#define texture2D texture\n"
 		if family == "skybasic": header += "#define SKY_SCREEN\n"
+		if stride == 24: header += "#define IRIS_EXTENDED_VERTEX\n"
 		return header + """
-struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color; };
+struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color;
+#ifdef IRIS_EXTENDED_VERTEX
+ vec4 tangent; vec4 atlas;
+#endif
+};
+#ifdef IRIS_EXTENDED_VERTEX
+vec4 at_tangent, mc_midTexCoord;
+vec3 at_midBlock;
+#endif
 layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
 struct Instance { mat4 model; vec4 tint; };
 layout(std430,set=0,binding=6) readonly buffer Instances { Instance bodies[]; };
 layout(push_constant) uniform Start { ivec4 index; } draw;
 vec4 irisVertex, irisColor, irisMultiTexCoord0, irisMultiTexCoord1, mc_Entity;
 vec3 irisNormal;
+#define irisProjectionMatrix gbufferProjection
 #define irisNormalMatrix mat3(gbufferModelView)
 #define irisModelViewMatrix gbufferModelView
 vec4 irisProject(){
@@ -165,7 +220,7 @@ vec4 irisProject(){
 }
 """ + src.replace("ftransform()","irisProject()") + """
 void main(){
- entityId=draw.index.y;
+ irisDrawEntity=draw.index.y;
  Point p=points[gl_VertexIndex+draw.index.x];
  Instance body=bodies[draw.index.z+gl_InstanceIndex];
  irisVertex=body.model*vec4(p.posId.xyz,1.);
@@ -173,6 +228,11 @@ void main(){
  mc_Entity=vec4(p.posId.w,0.,0.,0.);
  irisColor=p.color*body.tint;
  irisNormal=normalize(transpose(inverse(mat3(body.model)))*p.normal.xyz);
+#ifdef IRIS_EXTENDED_VERTEX
+ at_tangent=vec4(normalize(mat3(body.model)*p.tangent.xyz),p.tangent.w*sign(determinant(mat3(body.model))));
+ mc_midTexCoord=vec4(p.atlas.xy,0.,1.);
+ at_midBlock=mat3(body.model)*vec3(p.atlas.zw,p.normal.w)*64.;
+#endif
  irisMultiTexCoord0=vec4(p.uvLight.xy,0.,1.);
  irisMultiTexCoord1=vec4(p.uvLight.zw,0.,1.);
 #ifdef SKY_SCREEN
@@ -188,7 +248,14 @@ void main(){
 	for i in 3:
 		re.compile("\\buniform\\s+sampler2D\\s+"+samplers[i]+"\\s*;")
 		src = re.sub(src,"layout(set=0,binding=%d) uniform sampler2D %s;" % [3+i,samplers[i]])
-		header += "layout(location=%d) out vec4 terrain%d;\n" % [i,i]
+	# RD requires a complete output mask. Unused locations have all writes
+	# disabled by _pipeline, preserving the earlier layer's pixels.
+	for i in layout_ids.size():
+		if layout_ids[i] not in writes:
+			header += "layout(location=%d) out vec4 irisMasked%d;\n" % [i,i]
+	if writes.size() == 1: src = src.replace("gl_FragColor","gl_FragData[0]")
+	for i in writes.size():
+		header += "layout(location=%d) out vec4 terrain%d;\n" % [layout_ids.find(writes[i]),i]
 		re.compile("gl_FragData\\s*\\[\\s*%d\\s*\\]" % i)
 		src = re.sub(src,"terrain%d" % i,true)
 	return header + "#define texture2D texture\n" + src
@@ -204,13 +271,16 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	if a[Mesh.ARRAY_NORMAL] == null: return
 	var indices = a[Mesh.ARRAY_INDEX]
 	var count: int = indices.size() if indices != null and not indices.is_empty() else a[Mesh.ARRAY_VERTEX].size()
-	var start := vertices.size()/16
+	var start := vertices.size()/stride
 	var tint := mat.albedo_color if mat else Color.WHITE
 	var id := float(obj.get_meta("iris_block_id",0))
 	var light: Vector2 = obj.get_meta("iris_light_uv",Vector2(.03125,.96875))
 	var use_uv2: bool = obj.get_meta("iris_light_uv2",false) and a[Mesh.ARRAY_TEX_UV2] != null
 	var data := PackedFloat32Array()
-	data.resize(count*16)
+	data.resize(count*stride)
+	var mid_uv: Vector2 = obj.get_meta("iris_mid_uv",Vector2(.5,.5))
+	var center: Vector3 = obj.get_meta("iris_block_center",mesh.get_aabb().get_center())
+	var tangents = a[Mesh.ARRAY_TANGENT]
 	for j in count:
 		var k: int = indices[j] if indices != null and not indices.is_empty() else j
 		var p: Vector3 = a[Mesh.ARRAY_VERTEX][k]
@@ -219,13 +289,21 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 		if use_uv2: light = a[Mesh.ARRAY_TEX_UV2][k]
 		var c := tint
 		if mat and mat.vertex_color_use_as_albedo and a[Mesh.ARRAY_COLOR] != null: c *= a[Mesh.ARRAY_COLOR][k]
-		var b := j*16
+		var b := j*stride
 		data[b]=p.x; data[b+1]=p.y; data[b+2]=p.z; data[b+3]=id
 		data[b+4]=n.x; data[b+5]=n.y; data[b+6]=n.z
 		data[b+8]=uv.x; data[b+9]=uv.y; data[b+10]=light.x; data[b+11]=light.y
 		data[b+12]=c.r; data[b+13]=c.g; data[b+14]=c.b; data[b+15]=c.a
+		if stride == 24:
+			if tangents != null and tangents.size() >= k*4+4:
+				for col in 4: data[b+16+col] = tangents[k*4+col]
+			else:
+				var tangent := (Vector3.UP if abs(n.y)<.99 else Vector3.RIGHT).cross(n).normalized()
+				data[b+16]=tangent.x; data[b+17]=tangent.y; data[b+18]=tangent.z; data[b+19]=1.
+			data[b+20]=mid_uv.x; data[b+21]=mid_uv.y
+			data[b+22]=center.x-p.x; data[b+23]=center.y-p.y; data[b+7]=center.z-p.z
 	if use_uv2 and obj.get_meta("iris_dynamic_light",false):
-		relight[[obj.get_instance_id(),i]] = [start*64,data,indices,a[Mesh.ARRAY_VERTEX].size()]
+		relight[[obj.get_instance_id(),i]] = [start*stride*4,data,indices,a[Mesh.ARRAY_VERTEX].size()]
 	vertices.append_array(data)
 	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,0]).to_byte_array(),count,mat.albedo_texture if mat else null,groups.size()])
 
@@ -319,9 +397,9 @@ func _resize(res: Vector2i) -> bool:
 	var fmt := RDTextureFormat.new()
 	fmt.width = res.x
 	fmt.height = res.y
-	for i in 4:
-		fmt.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if i==3 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
-		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if i==3 else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
+	for i in layout_ids.size()+1:
+		fmt.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if i==layout_ids.size() else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if i==layout_ids.size() else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
 		var tex := rd.texture_create(fmt,RDTextureView.new())
 		if not tex.is_valid(): return false
 		targets.append(tex)
@@ -336,29 +414,32 @@ func _pipeline(fb: RID) -> bool:
 		depth.enable_depth_write = true
 		depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS
 		var blend := RDPipelineColorBlendState.new()
-		blend.attachments = [RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new()]
+		var attachments: Array[RDPipelineColorBlendStateAttachment] = []
+		for id in layout_ids: attachments.append(RDPipelineColorBlendStateAttachment.new())
+		blend.attachments = attachments
 		if family in ["skybasic","spidereyes","armor_glint"]: depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL
 		if family in ["skybasic","weather","clouds","spidereyes","armor_glint"]: depth.enable_depth_write = false
-		for i in 3:
+		for i in layout_ids.size():
+			var id: int = layout_ids[i]
 			var att := blend.attachments[i]
-			if i >= MRT[family].size():
+			if id not in writes:
 				att.write_r = false
 				att.write_g = false
 				att.write_b = false
 				att.write_a = false
-			elif i == 0 and family in ["armor_glint","spidereyes"]:
+			elif id == 0 and family in ["armor_glint","spidereyes"]:
 				att.enable_blend = true
 				att.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_COLOR if family == "armor_glint" else RenderingDevice.BLEND_FACTOR_SRC_ALPHA
 				att.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
 				att.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ZERO
 				att.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
-			elif i == 0 and family in ["water","weather","clouds"]:
+			elif id == 0 and family in ["water","weather","clouds"]:
 				att.enable_blend = true
 				att.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_ALPHA
 				att.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
 				att.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
 				att.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
-			if i < MRT[family].size() and not options.apply_blend("gbuffers_"+family,MRT[family][i],att):
+			if id in writes and not options.apply_blend("gbuffers_"+family,id,att):
 				push_error("Unsupported blend for gbuffers_"+family)
 				return false
 		pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
@@ -386,8 +467,9 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 		var uniforms_for_layer := values.duplicate()
 		if label in ["skybasic","clouds"]: uniforms_for_layer.fogEnd = frame.get("skyFogEnd",frame.far)
 		layers[label]._update(uniforms_for_layer)
-	var zero := Color(0,0,0,0)
-	var list := rd.draw_list_begin(framebuffer,RenderingDevice.DRAW_CLEAR_ALL,[zero,zero,zero],1.)
+	var clears := PackedColorArray()
+	for id in layout_ids: clears.append(Color(0,0,0,0))
+	var list := rd.draw_list_begin(framebuffer,RenderingDevice.DRAW_CLEAR_ALL,clears,1.)
 	if layers.has("skybasic"): layers.skybasic._issue(list)
 	_issue(list)
 	if entities: entities._issue(list)
@@ -453,10 +535,10 @@ func update_light_uv(obj: MeshInstance3D, surface: int, uv: PackedVector2Array) 
 	var part: Array = relight.get([obj.get_instance_id(),surface],[])
 	if part.is_empty() or uv.size()!=part[3]: return false
 	var data: PackedFloat32Array = part[1]
-	for j in data.size()/16:
+	for j in data.size()/stride:
 		var k: int = part[2][j] if part[2]!=null and not part[2].is_empty() else j
-		data[j*16+10] = uv[k].x
-		data[j*16+11] = uv[k].y
+		data[j*stride+10] = uv[k].x
+		data[j*stride+11] = uv[k].y
 	RenderingServer.call_on_render_thread(_patch_light.bind(part[0],data.to_byte_array()))
 	return true
 

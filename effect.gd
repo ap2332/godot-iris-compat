@@ -111,6 +111,7 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 			bindings[slot - 1] = [external[name][0],external[name][2]]
 	if terrain and path == terrain.path and preview_input < 0 and dimension == 0:
 		pack.raster_terrain = true
+		pack.terrain_ids = terrain.layout_ids.duplicate()
 		pack.raster_sky = terrain.layers.has("skybasic")
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if pack.bridge == "terrain":
@@ -186,7 +187,9 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		call_deferred("emit_signal", "loaded", "Use with_opaque_depth() for deferred or depthtex1/2", false)
 		return
 	if need_opaque: available.append(-4)
-	if pack.bridge == "terrain": available.append_array([-6,-7,-8,-9])
+	if pack.bridge == "terrain":
+		available.append(Pack.TERRAIN_DEPTH)
+		for i in pack.terrain_ids.size(): available.append(Pack.TERRAIN_BASE-i)
 	for ids in pack.inputs.values():
 		if -1 in ids or need_opaque:
 			ordered = {"depth": DEPTH}
@@ -402,7 +405,8 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 		if early:
 			textures[-1] = textures[-4]
 			if draw_terrain:
-				for i in 4: textures[-6-i] = terrain.targets[i]
+				textures[Pack.TERRAIN_DEPTH] = terrain.targets.back()
+				for i in terrain.layout_ids.size(): textures[Pack.TERRAIN_BASE-i] = terrain.targets[i]
 			if needs_normals:
 				textures[-5] = buffers.get_texture_slice(&"forward_clustered", &"normal_roughness",view,0,1,1)
 		else:
@@ -421,7 +425,7 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					input.add_id(program[6][id][1])
 					input.add_id(program[6][id][0])
 				else:
-					input.add_id(noise_sampler if id == -2 else (nearest if id in [-3,-9] else sampler))
+					input.add_id(noise_sampler if id == -2 else (nearest if id in [-3,Pack.TERRAIN_DEPTH] else sampler))
 					input.add_id(textures[id])
 				uniforms.append(input)
 			for id in program[3]:
