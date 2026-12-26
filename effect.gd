@@ -111,11 +111,12 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 			bindings[slot - 1] = [external[name][0],external[name][2]]
 	if terrain and path == terrain.path and preview_input < 0 and dimension == 0:
 		pack.raster_terrain = true
+		pack.raster_sky = terrain.layers.has("skybasic")
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if pack.bridge == "terrain":
 		pack.unhandled.erase("gbuffers_terrain.fsh")
 		pack.unhandled.erase("shadow.fsh")
-		if terrain.entities: pack.unhandled.erase("gbuffers_entities.fsh")
+		for label in terrain.layers: pack.unhandled.erase("gbuffers_"+label+".fsh")
 	if not pack.disabled.is_empty(): print("DISABLED ",path.get_file()," ",pack.disabled)
 	if preview_input < 0 and not pack.unhandled.is_empty():
 		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
@@ -136,7 +137,10 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	if pack.final_input >= 0:
 		summary = "Preview: final / colortex%d" % pack.final_input
 	if pack.bridge == "terrain":
-		summary = "shadow → gbuffers_terrain → " + ("gbuffers_entities → " if terrain.entities else "") + summary
+		var sequence := ["shadow"]
+		for label in ["skybasic","terrain","entities","clouds","water","weather"]:
+			if label == "terrain" or terrain.layers.has(label): sequence.append("gbuffers_"+label)
+		summary = " → ".join(sequence)+" → "+summary
 	if pack.bridge != "": summary += " / " + pack.bridge
 	if not pack.unhandled.is_empty(): summary += " (partial)"
 	var early := {}
@@ -446,3 +450,10 @@ func refresh_geometry() -> bool:
 func refresh_casters() -> bool:
 	if not shadow_capture: return false
 	return await shadow_capture.stream()
+
+## Supply linear block (x) × sky (y) light colors. No world lighting simulation.
+func set_lightmap(image: Image) -> bool:
+	if not terrain or not image or image.get_size() != Vector2i(16,16): return false
+	if image.get_format() != Image.FORMAT_RGBA8 or image.has_mipmaps(): return false
+	RenderingServer.call_on_render_thread(terrain.upload_lightmap.bind(image.get_data()))
+	return true

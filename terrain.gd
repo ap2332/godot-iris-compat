@@ -5,9 +5,18 @@ var capacity := 0
 const Stream = preload("instances.gd")
 var instances_data := Stream.new()
 var instance_buffer: RID
+var light: RID
 var counts := PackedInt32Array()
 var initial: Array
 var entities: RefCounted
+var layers := {}
+var family := "terrain"
+const ORDER := ["skybasic","clouds","water","weather"]
+const MRT := {"terrain":[0,6,7],"entities":[0,6,7],"water":[0,6,7],"clouds":[0,6],"weather":[0],"skybasic":[0]}
+
+static func classify(obj: Node) -> String:
+	return obj.get_meta("iris_program","entities" if obj.has_meta("iris_entity_id") else "terrain")
+
 var path := ""
 var error := ""
 var blocks := {}
@@ -26,10 +35,10 @@ var size := Vector2i.ZERO
 var shadow: RefCounted
 signal ready(ok: bool)
 
-func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bool:
+func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> bool:
 	path = zip
 	shadow = capture
-	var family := "entities" if entity else "terrain"
+	family = kind
 	var pack := preload("pack.gd").new()
 	if pack.archive.open(zip) != OK: return false
 	pack.remaining = 4194304
@@ -41,11 +50,14 @@ func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bo
 		error = pack.error + pp.error
 		if error != "": return false
 		if ext == "vsh": sources.source_vertex = translate(src,true)
-		elif pack.targets(src) == [0,6,7]: sources.source_fragment = translate(src,false)
-		else: error = "Expected terrain DRAWBUFFERS:067"
+		else:
+			var outputs := pack.targets(src)
+			if outputs.is_empty() and not pack.error: outputs = [0]
+			if outputs != MRT[family]: error = "Unexpected targets for " + family
+			else: sources.source_fragment = translate(src,false)
 		if error != "": return false
 	pack.archive.close()
-	var need_entities := false
+	var needed := {}
 	var nodes := scene.find_children("*","GeometryInstance3D",true,false)
 	nodes.sort_custom(func(a,b): return Stream.frozen(a) and not Stream.frozen(b))
 	for obj in nodes:
@@ -55,21 +67,25 @@ func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bo
 		var mm: MultiMesh = obj.multimesh if obj is MultiMeshInstance3D else null
 		if obj is MultiMeshInstance3D and (not mm or mm.transform_format != MultiMesh.TRANSFORM_3D or not mm.instance_count): continue
 		var mesh: Mesh = mm.mesh if mm else obj.mesh
-		if not mesh or entity != obj.has_meta("iris_entity_id"): continue
+		if not mesh: continue
+		var label := classify(obj)
+		needed[label] = true
+		if family != label: continue
 		var first := batches.size()
 		for i in mesh.get_surface_count(): _surface(obj,mesh,i)
 		if batches.size() > first:
 			var limit := mm.instance_count if mm else 1
 			groups.append([weakref(obj),mm,limit])
 			capacity += limit
-	if not entity:
-		for obj in scene.find_children("*","GeometryInstance3D",true,false):
-			if (obj is MeshInstance3D or obj is MultiMeshInstance3D) and obj.has_meta("iris_entity_id") and obj.is_visible_in_tree() and obj.get_meta("iris_terrain",true) and obj.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: need_entities = true
-	if not entity and need_entities:
-		entities = get_script().new()
-		if not await entities.setup(scene,zip,capture,true):
-			error = "gbuffers_entities: "+entities.error
-			return false
+	if family == "terrain":
+		for label in ["entities"]+ORDER:
+			if not needed.has(label): continue
+			var child: RefCounted = get_script().new()
+			if not await child.setup(scene,zip,capture,label):
+				error = "gbuffers_"+label+": "+child.error
+				return false
+			if label == "entities": entities = child
+			layers[label] = child
 	if batches.is_empty():
 		error = "No eligible opaque triangle meshes"
 		return false
@@ -87,11 +103,21 @@ func translate(src: String, vs: bool) -> String:
 	if not vs:
 		re.compile(r"\buniform\s+int\s+entityId\s*;")
 		src = re.sub(src,"")
+	if vs and family in ["weather","skybasic"]:
+		src = "uniform mat4 gbufferProjection, gbufferModelView; uniform vec3 cameraPosition, skyColor;\n"+src
+	if not vs and family == "skybasic":
+		src = src.replace("gl_FragCoord","vec4(gl_FragCoord.x,viewHeight-gl_FragCoord.y,gl_FragCoord.zw)")
+	if vs and family == "water":
+		re.compile(r"\buniform\s+sampler2D\s+lightmap\s*;")
+		src = re.sub(src,"layout(set=0,binding=4) uniform sampler2D lightmap;")
 	var block := preload("uniforms.gd").new()
 	src = block.extract(src)
 	error = block.error
 	if error != "": return ""
 	blocks[slot] = block
+	if block.bytes.is_empty():
+		block.bytes.resize(16)
+		block.declaration = "vec4 irisPadding;"
 	var header := "#version 450\nlayout(std140,set=0,binding=%d) uniform Scene%d {\n%s};\n" % [slot,slot,block.declaration]
 	re.compile(r"\b(flat\s+)?varying\s+(float|vec[234])\s+(\w+)\s*;")
 	for m in re.search_all(src):
@@ -111,6 +137,8 @@ func translate(src: String, vs: bool) -> String:
 		src = re.sub(src,"void terrainMain(")
 		for key in ["NormalMatrix","Normal","Vertex","Color","ModelViewMatrix","MultiTexCoord0","MultiTexCoord1"]:
 			src = src.replace("gl_"+key,"iris"+key)
+		header += "#define texture2D texture\n"
+		if family == "skybasic": header += "#define SKY_SCREEN\n"
 		return header + """
 struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color; };
 layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
@@ -121,7 +149,13 @@ vec4 irisVertex, irisColor, irisMultiTexCoord0, irisMultiTexCoord1, mc_Entity;
 vec3 irisNormal;
 #define irisNormalMatrix mat3(gbufferModelView)
 #define irisModelViewMatrix gbufferModelView
-vec4 irisProject(){return gbufferProjection*gbufferModelView*irisVertex;}
+vec4 irisProject(){
+#ifdef SKY_SCREEN
+ return vec4(irisVertex.xy,1.,1.);
+#else
+ return gbufferProjection*gbufferModelView*irisVertex;
+#endif
+}
 """ + src.replace("ftransform()","irisProject()") + """
 void main(){
  entityId=draw.index.y;
@@ -134,6 +168,10 @@ void main(){
  irisNormal=normalize(transpose(inverse(mat3(body.model)))*p.normal.xyz);
  irisMultiTexCoord0=vec4(p.uvLight.xy,0.,1.);
  irisMultiTexCoord1=vec4(p.uvLight.zw,0.,1.);
+#ifdef SKY_SCREEN
+ irisVertex.xy=p.posId.xy;
+ irisColor=vec4(skyColor,1.);
+#endif
  terrainMain();
  gl_Position.y=-gl_Position.y;
  gl_Position.z=(gl_Position.z+gl_Position.w)*.5;
@@ -152,8 +190,9 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	if mesh is ArrayMesh and mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: return
 	var material := obj.material_override
 	if not material: material = obj.get_active_material(i) if obj is MeshInstance3D else mesh.surface_get_material(i)
+	if obj.has_meta("iris_material"): material = obj.get_meta("iris_material")
 	var mat := material as BaseMaterial3D
-	if material and (not mat or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED): return
+	if material and (not mat or (family in ["terrain","entities"] and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)): return
 	var a := mesh.surface_get_arrays(i)
 	if a[Mesh.ARRAY_NORMAL] == null: return
 	var indices = a[Mesh.ARRAY_INDEX]
@@ -184,14 +223,17 @@ func snapshot() -> Array:
 
 func stream() -> bool:
 	var packet := snapshot()
-	var other: Array = entities.snapshot() if entities else []
-	if packet.is_empty() or (entities and other.is_empty()): return false
-	RenderingServer.call_on_render_thread(_apply.bind(packet,other))
+	if packet.is_empty(): return false
+	var updates := {}
+	for label in layers:
+		updates[label] = layers[label].snapshot()
+		if updates[label].is_empty(): return false
+	RenderingServer.call_on_render_thread(_apply.bind(packet,updates))
 	return true
 
-func _apply(packet: Array, other: Array):
+func _apply(packet: Array, updates: Dictionary):
 	if not instances_data.apply(rd,instance_buffer,counts,packet): push_error("Instance upload failed")
-	if entities: entities._apply(other,[])
+	for label in updates: layers[label]._apply(updates[label],{})
 
 func _upload():
 	rd = RenderingServer.get_rendering_device()
@@ -239,7 +281,8 @@ func _init_gpu() -> bool:
 			gradient.set_pixel(x,y,Color(.06,.07,.1)+Color(.7,.8,.9)*(y/15.)+Color(.94,.64,.3)*(x/15.))
 	fmt.width = 16
 	fmt.height = 16
-	var light := rd.texture_create(fmt,RDTextureView.new(),[gradient.get_data()])
+	fmt.usage_bits |= RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
+	light = rd.texture_create(fmt,RDTextureView.new(),[gradient.get_data()])
 	var sampler := rd.sampler_create(RDSamplerState.new())
 	owned.append_array([white,light,sampler])
 	common.append(_binding(4,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,light]))
@@ -278,6 +321,21 @@ func _pipeline(fb: RID) -> bool:
 		depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS
 		var blend := RDPipelineColorBlendState.new()
 		blend.attachments = [RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new()]
+		if family == "skybasic": depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL
+		if family in ["skybasic","weather","clouds"]: depth.enable_depth_write = false
+		for i in 3:
+			var att := blend.attachments[i]
+			if i >= MRT[family].size():
+				att.write_r = false
+				att.write_g = false
+				att.write_b = false
+				att.write_a = false
+			elif i == 0 and family in ["water","weather","clouds"]:
+				att.enable_blend = true
+				att.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_ALPHA
+				att.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+				att.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
+				att.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
 		pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
 		if not pipeline.is_valid(): return false
 	return true
@@ -285,7 +343,8 @@ func _pipeline(fb: RID) -> bool:
 func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	if size != res:
 		if not _resize(res): return false
-		if entities and not entities._pipeline(framebuffer): return false
+		for layer in layers.values():
+			if not layer._pipeline(framebuffer): return false
 		size = res
 	var values := frame.duplicate()
 	var rot := Transform3D(camera.basis,Vector3.ZERO)
@@ -297,11 +356,18 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	values.fogStart = frame.get("fogStart",40.)
 	values.fogEnd = frame.get("fogEnd",160.)
 	_update(values)
-	if entities: entities._update(values)
+	values.moonPosition = frame.get("moonPosition",-values.sunPosition)
+	for label in layers:
+		var uniforms_for_layer := values.duplicate()
+		if label in ["skybasic","clouds"]: uniforms_for_layer.fogEnd = frame.get("skyFogEnd",frame.far)
+		layers[label]._update(uniforms_for_layer)
 	var zero := Color(0,0,0,0)
 	var list := rd.draw_list_begin(framebuffer,RenderingDevice.DRAW_CLEAR_ALL,[zero,zero,zero],1.)
+	if layers.has("skybasic"): layers.skybasic._issue(list)
 	_issue(list)
 	if entities: entities._issue(list)
+	for label in ["clouds","water","weather"]:
+		if layers.has(label): layers[label]._issue(list)
 	rd.draw_list_end()
 	return true
 
@@ -324,3 +390,7 @@ func _notification(what: int):
 		for rid in targets: rd.free_rid(rid)
 		for rid in owned:
 			if rid.is_valid(): rd.free_rid(rid)
+
+func upload_lightmap(data: PackedByteArray):
+	if rd.texture_update(light,0,data) != OK: push_error("Lightmap upload failed")
+	for layer in layers.values(): layer.upload_lightmap(data)

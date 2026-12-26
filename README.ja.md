@@ -28,3 +28,5 @@ AI 生成コンテンツを含みます。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LI
 0.9.0 · Miniature 2.19 — 静的な地形とエンティティの影、部分対応. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [動的なメッシュ、インスタンスと影（部分対応）](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [空、雲、水面、天候、ライトマップ（部分対応）](README.md#environment-layers). `iris_program` · `set_lightmap(image)`

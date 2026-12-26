@@ -28,3 +28,5 @@ Enthält KI-generierte Inhalte. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.
 0.9.0 · Miniature 2.19 — Statisches Gelände und Objekte mit Schatten; teilweise Unterstützung. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [Bewegte Meshes, Instanzen und Schatten; nur teilweise kompatibel](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [Himmel, Wolken, Wasser, Wetter und Lichttextur (teilweise)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`

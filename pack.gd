@@ -14,6 +14,7 @@ var history := []
 var persistent := []
 var resources := preload("textures.gd").new()
 var raster_terrain := false
+var raster_sky := false
 var bridge := ""
 var blocks := {}
 var inputs := {}
@@ -128,11 +129,11 @@ uniform sampler2D colortex0, depthtex0, irisLit, irisNormals, irisResponse, iris
 void main(){
  ivec2 p=ivec2(gl_GlobalInvocationID.xy);
  float z=texelFetch(irisZ,p,0).x;
- bool visible=z<1. && z<=texelFetch(depthtex0,p,0).x+0.000002;
+ bool visible=(z<1. || IRIS_SKY) && z<=texelFetch(depthtex0,p,0).x+0.000002;
  gl_FragData[0]=visible?texelFetch(irisLit,p,0):texelFetch(colortex0,p,0);
  gl_FragData[1]=visible?texelFetch(irisNormals,p,0):vec4(0.);
  gl_FragData[2]=visible?texelFetch(irisResponse,p,0):vec4(0.);
-}""","deferred_bridge")
+}""".replace("IRIS_SKY","true" if raster_sky else "false"),"deferred_bridge")
 	var reflection := "shaders/program/final.fsh"
 	if 6 in needed and 7 in needed and files.has(reflection) and "reflectivityAndRoughness" in archive.read_file(reflection).get_string_from_utf8():
 		bridge = "normal-reflection"

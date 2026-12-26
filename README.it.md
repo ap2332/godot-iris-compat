@@ -28,3 +28,5 @@ Include contenuti generati dall’IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE
 0.9.0 · Miniature 2.19 — Terreno ed entità statiche con ombre, supporto parziale. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [Mesh, istanze e ombre dinamiche; compatibilità parziale](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [Cielo, nuvole, acqua, meteo e illuminazione (parziale)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`

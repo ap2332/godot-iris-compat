@@ -28,3 +28,5 @@ func _ready():
 0.9.0 · Miniature 2.19 — 地形与实体接收原包阴影，仅静态网格，非完整兼容. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [动态网格、实例与阴影；仅部分兼容](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [天空、云、水面、天气与动态光照图（部分支持）](README.md#environment-layers). `iris_program` · `set_lightmap(image)`

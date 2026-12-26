@@ -28,3 +28,5 @@ func _ready():
 0.9.0 · Miniature 2.19 — Тени на статическом ландшафте и объектах, частичная поддержка. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [Движущиеся объекты, экземпляры и тени; частичная поддержка](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [Небо, облака, вода, погода и освещение (частично)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`

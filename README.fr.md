@@ -28,3 +28,5 @@ Contient du contenu généré par IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE
 0.9.0 · Miniature 2.19 — Terrain et entités statiques avec ombres, prise en charge partielle. [capture_terrain](README.md#opaque-geometry)
 
 0.10.0 · Miniature 2.19 — [Maillages, instances et ombres dynamiques ; compatibilité partielle](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
+
+0.11.0 · Miniature 2.19 — [Ciel, nuages, eau, météo et éclairage (partiel)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
