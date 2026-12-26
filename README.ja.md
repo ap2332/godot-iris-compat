@@ -30,3 +30,5 @@ AI 生成コンテンツを含みます。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LI
 0.10.0 · Miniature 2.19 — [動的なメッシュ、インスタンスと影（部分対応）](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [空、雲、水面、天候、ライトマップ（部分対応）](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [手、加算レイヤーと Final のラスタライズ（部分対応）](README.md#special-layers). iris_program · special_test.gd

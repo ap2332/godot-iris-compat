@@ -30,3 +30,5 @@ Enthält KI-generierte Inhalte. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.
 0.10.0 · Miniature 2.19 — [Bewegte Meshes, Instanzen und Schatten; nur teilweise kompatibel](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [Himmel, Wolken, Wasser, Wetter und Lichttextur (teilweise)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [Hand, additive Ebenen und gerastertes Final (teilweise)](README.md#special-layers). iris_program · special_test.gd

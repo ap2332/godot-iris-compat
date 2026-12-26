@@ -30,3 +30,5 @@ func _ready():
 0.10.0 · Miniature 2.19 — [动态网格、实例与阴影；仅部分兼容](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [天空、云、水面、天气与动态光照图（部分支持）](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [手部、加色图层和光栅化 Final（部分支持）](README.md#special-layers). iris_program · special_test.gd

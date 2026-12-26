@@ -71,5 +71,8 @@ void main(){}
 	options.collect("//#define OFF\n#define ON\n")
 	options.parse("program.world0/composite.enabled=OFF\nprogram.world0/deferred.enabled=!ON\nprogram.world0/final.enabled=UNKNOWN", "world0")
 	assert(options.disabled("composite") and options.disabled("deferred") and not options.disabled("final"))
+	options.parse("#if MC_VERSION < 12111\nprogram.world0/gbuffers_line.enabled=false\n#else\nprogram.world0/other.enabled=false\n#endif\n#if MC_VERSION > 12200\n#elif MC_VERSION == 12104\nprogram.world0/check.enabled=false\n#endif\n#if UNKNOWN\n#else\nprogram.world0/maybe.enabled=false\n#endif", "world0")
+	assert(options.disabled("gbuffers_line") and options.disabled("check"))
+	assert(not options.disabled("other") and not options.disabled("maybe"))
 	print("Pack tests passed")
 	quit()

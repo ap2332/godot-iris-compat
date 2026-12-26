@@ -30,3 +30,5 @@ AI 생성 콘텐츠를 포함합니다. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICEN
 0.10.0 · Miniature 2.19 — [동적 메시, 인스턴스 및 그림자 (부분 지원)](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [하늘, 구름, 수면, 날씨와 라이트맵 (부분 지원)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [손, 가산 레이어 및 Final 래스터화 (부분 지원)](README.md#special-layers). iris_program · special_test.gd

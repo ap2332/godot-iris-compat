@@ -30,3 +30,5 @@ func _ready():
 0.10.0 · Miniature 2.19 — [Движущиеся объекты, экземпляры и тени; частичная поддержка](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [Небо, облака, вода, погода и освещение (частично)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [Рука, аддитивные слои и растеризация Final (частично)](README.md#special-layers). iris_program · special_test.gd

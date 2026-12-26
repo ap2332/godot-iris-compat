@@ -30,3 +30,5 @@ Bevat door AI gegenereerde inhoud. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0b
 0.10.0 · Miniature 2.19 — [Bewegende meshes, instanties en schaduwen; gedeeltelijke ondersteuning](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [Lucht, wolken, water, weer en lichtkaart (gedeeltelijk)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [Hand, additieve lagen en gerasterde Final (gedeeltelijk)](README.md#special-layers). iris_program · special_test.gd

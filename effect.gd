@@ -114,6 +114,10 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 		pack.raster_sky = terrain.layers.has("skybasic")
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if pack.bridge == "terrain":
+		for label in ["terrain"] + terrain.layers.keys():
+			if "gbuffers_"+label in pack.disabled:
+				loaded.emit("Requested disabled geometry: "+label,false)
+				return
 		pack.unhandled.erase("gbuffers_terrain.fsh")
 		pack.unhandled.erase("shadow.fsh")
 		for label in terrain.layers: pack.unhandled.erase("gbuffers_"+label+".fsh")
@@ -128,6 +132,15 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 func _copy_source(pack: RefCounted, stage: String) -> String:
 	return pack.translate("uniform sampler2D colortex0; void main(){gl_FragColor=texelFetch(colortex0,ivec2(gl_GlobalInvocationID.xy),0);}", stage)
 
+func _final_pipeline(shader: RID) -> RID:
+	var color := RDAttachmentFormat.new()
+	color.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+	color.usage_flags = RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	var format := rd.framebuffer_format_create([color])
+	var blend := RDPipelineColorBlendState.new()
+	blend.attachments = [RDPipelineColorBlendStateAttachment.new()]
+	return rd.render_pipeline_create(shader,format,RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),RDPipelineDepthStencilState.new(),blend)
+
 func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> void:
 	rd = RenderingServer.get_rendering_device()
 	if not rd:
@@ -138,7 +151,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		summary = "Preview: final / colortex%d" % pack.final_input
 	if pack.bridge == "terrain":
 		var sequence := ["shadow"]
-		for label in ["skybasic","terrain","entities","clouds","water","weather"]:
+		for label in ["skybasic","terrain","entities"] + terrain.AFTER_ENTITIES:
 			if label == "terrain" or terrain.layers.has(label): sequence.append("gbuffers_"+label)
 		summary = " → ".join(sequence)+" → "+summary
 	if pack.bridge != "": summary += " / " + pack.bridge
@@ -202,15 +215,20 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		for id in pack.outputs[stage]:
 			if id not in available: available.append(id)
 		var source := RDShaderSource.new()
-		source.source_compute = passes[stage]
+		var raster: bool = stage == "final" and pack.final_vertex != ""
+		if raster:
+			source.source_vertex = pack.final_vertex
+			source.source_fragment = passes[stage]
+			summary += " / raster final"
+		else: source.source_compute = passes[stage]
 		var spirv := rd.shader_compile_spirv_from_source(source)
-		var message := spirv.compile_error_compute
+		var message := spirv.compile_error_compute + spirv.compile_error_vertex + spirv.compile_error_fragment
 		if message != "":
 			_release(next)
 			call_deferred("emit_signal", "loaded", stage + ": " + message, false)
 			return
 		var shader := rd.shader_create_from_spirv(spirv)
-		var pipeline := rd.compute_pipeline_create(shader) if shader.is_valid() else RID()
+		var pipeline := (_final_pipeline(shader) if raster else rd.compute_pipeline_create(shader)) if shader.is_valid() else RID()
 		if not pipeline.is_valid():
 			if shader.is_valid(): rd.free_rid(shader)
 			_release(next)
@@ -219,7 +237,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		var block = pack.blocks[stage]
 		var ubo := RID()
 		if not block.fields.is_empty(): ubo = rd.uniform_buffer_create(block.bytes.size())
-		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings, stage.begins_with("deferred")])
+		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings, stage.begins_with("deferred"), raster])
 		if stage == "depth" and need_opaque: next_opaque = next.back()
 	if not sampler.is_valid():
 		var state := RDSamplerState.new()
@@ -413,10 +431,11 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					var key := StringName("color%d_%d_%d" % [view, id, sides[id]])
 					if not buffers.has_texture(&"iris", key):
 						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
-							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT,
+							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT if id == 0 else 0),
 							RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 					dest = buffers.get_texture(&"iris", key)
 				textures[id] = dest
+				if program[8]: continue
 				var output := RDUniform.new()
 				output.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
 				output.binding = uniforms.size()
@@ -424,11 +443,19 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 				uniforms.append(output)
 			if program[5].is_valid():
 				var ubo := RDUniform.new()
-				ubo.binding = uniforms.size()
+				ubo.binding = uniforms.size() + int(program[8])
 				ubo.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
 				ubo.add_id(program[5])
 				uniforms.append(ubo)
-			_dispatch(program, uniforms, size)
+			if program[8]:
+				var fb := FramebufferCacheRD.get_cache_multipass([textures[0]],[],1)
+				var bindings := UniformSetCacheRD.get_cache(program[0],0,uniforms)
+				var list := rd.draw_list_begin(fb)
+				rd.draw_list_bind_render_pipeline(list,program[1])
+				rd.draw_list_bind_uniform_set(list,bindings,0)
+				rd.draw_list_draw(list,false,1,3)
+				rd.draw_list_end()
+			else: _dispatch(program, uniforms, size)
 		if not early:
 			for id in history:
 				var dest := buffers.get_texture(&"iris", StringName("history%d_%d" % [view,id]))

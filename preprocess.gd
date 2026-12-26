@@ -1,6 +1,7 @@
 extends RefCounted
 ## Run Khronos' GLSL preprocessor, not a C expression evaluator. Preserve Iris
 ## directives as unique tokens so inactive branches lose their directives too.
+const MC_VERSION := 12104
 var error := ""
 
 func run(source: String) -> String:
@@ -13,7 +14,7 @@ func run(source: String) -> String:
 	var rx := RegEx.new()
 	rx.compile(r"(?s)//[^\n]*|/\*.*?\*/")
 	var tokens := {}
-	var code := "#version 450 compatibility\n#define MC_VERSION 12104\n#define MC_RENDER_QUALITY 1.0\n"
+	var code := "#version 450 compatibility\n#define MC_VERSION " + str(MC_VERSION) + "\n#define MC_RENDER_QUALITY 1.0\n"
 	var offset := 0
 	var directive := RegEx.new()
 	directive.compile(r"^/\*\s*(DRAWBUFFERS|RENDERTARGETS)\s*:")

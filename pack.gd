@@ -13,6 +13,7 @@ var empty_channels := []
 var history := []
 var persistent := []
 var resources := preload("textures.gd").new()
+var final_vertex := ""
 var raster_terrain := false
 var raster_sky := false
 var bridge := ""
@@ -25,6 +26,7 @@ var final_input := -1
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
+	final_vertex = ""
 	unhandled.clear()
 	disabled.clear()
 	history.clear()
@@ -76,7 +78,9 @@ func read_passes(dimension: int) -> Dictionary:
 	for path: String in files:
 		if path.get_base_dir() + "/" != directory: continue
 		if path.ends_with(".csh") or (path.ends_with(".fsh") and path.get_file().get_basename() not in stages):
-			unhandled.append(path.get_file())
+			var candidate: String = path.get_file().get_basename()
+			if path.ends_with(".fsh") and options.disabled(candidate): disabled.append(candidate)
+			else: unhandled.append(path.get_file())
 	for stage: String in stages:
 		var name := directory + stage + ".fsh"
 		if not files.has(name): continue
@@ -89,6 +93,11 @@ func read_passes(dimension: int) -> Dictionary:
 			text = pp.run(text)
 			error = pp.error
 		var vsh := directory + stage + ".vsh"
+		if stage == "final" and raster_terrain and files.has(vsh) and error == "":
+			var vertex_pp := preload("preprocess.gd").new()
+			var vertex_text := vertex_pp.run(expand(vsh,[]))
+			if vertex_pp.error != "": return fail(vertex_pp.error)
+			final_vertex = fullscreen_vertex(vertex_text)
 		if error == "" and final_input < 0 and files.has(vsh) and linker.input.search(text) and "sunVec" in text:
 			var vertex := expand(vsh,[])
 			if error == "":
@@ -223,6 +232,18 @@ func targets(text: String) -> Array:
 		result = indices
 	return [0] if result.is_empty() else result
 
+# Raster path for the texUV compatibility profile. Use a single oversized
+# triangle so the original vertex program supplies perspective interpolation.
+func fullscreen_vertex(src: String) -> String:
+	var re := RegEx.new()
+	re.compile(r"\bvarying\s+vec2\s+texUV\s*;")
+	src = re.sub(src,"layout(location=0) out vec2 texUV;")
+	re.compile(r"\bftransform\s*\(\s*\)")
+	src = re.sub(src,"vec4(irisUV()*2.-1.,0.,1.)",true)
+	return """#version 450
+vec2 irisUV(){ return vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2); }
+""" + src.replace("gl_MultiTexCoord0","vec4(irisUV(),0.,1.)")
+
 func translate(text: String, stage := "copy") -> String:
 	var ids := targets(text)
 	if error != "": return ""
@@ -318,6 +339,14 @@ vec2 texcoord, texCoord, texUV;
 		var suffix := {"float":",0.,0.,1.","vec2":",0.,1.","vec3":",1.","vec4":""}
 		named[loc] = "vec4(" + decl.get_string(3) + suffix[decl.get_string(2)] + ")"
 	text = re.sub(text,"$2 $3;",true)
+	if stage == "final" and final_vertex != "":
+		header = header.replace("layout(local_size_x=8,local_size_y=8) in;","")
+		header = header.replace("vec2 texcoord, texCoord, texUV;","layout(location=0) in vec2 texUV;")
+		header += "layout(location=0) out vec4 irisFinal;\nvec4 irisColor0=vec4(0.,0.,0.,1.);\n"
+		re.compile(r"gl_FragData\s*\[\s*0\s*\]")
+		text = re.sub(text,"irisColor0",true).replace("gl_FragColor","irisColor0")
+		re.compile(r"\bvoid\s+main\s*\(")
+		return header + re.sub(text,"void irisMain(") + "\nvoid main(){irisMain();irisFinal=" + named.get(0,"irisColor0") + ";}\n"
 	var store := ""
 	for i in ids.size():
 		header += "layout(set=0,binding=%d,rgba16f) uniform writeonly image2D irisOutput%d;\nvec4 irisColor%d = vec4(0.,0.,0.,1.);\n" % [reads.size()+i, i, i]

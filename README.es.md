@@ -30,3 +30,5 @@ Incluye contenido generado por IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0b
 0.10.0 · Miniature 2.19 — [Mallas, instancias y sombras dinámicas; compatibilidad parcial](README.md#instance-streaming). `fx.refresh_geometry()` · `await fx.refresh_casters()`
 
 0.11.0 · Miniature 2.19 — [Cielo, nubes, agua, clima y mapa de luz (parcial)](README.md#environment-layers). `iris_program` · `set_lightmap(image)`
+
+0.12.0 · Miniature 2.19 — [Mano, capas aditivas y Final rasterizado (parcial)](README.md#special-layers). iris_program · special_test.gd

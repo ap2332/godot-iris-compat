@@ -11,8 +11,8 @@ var initial: Array
 var entities: RefCounted
 var layers := {}
 var family := "terrain"
-const ORDER := ["skybasic","clouds","water","weather"]
-const MRT := {"terrain":[0,6,7],"entities":[0,6,7],"water":[0,6,7],"clouds":[0,6],"weather":[0],"skybasic":[0]}
+const AFTER_ENTITIES := ["hand","spidereyes","armor_glint","clouds","water","weather"]
+const MRT := {"hand":[0,6,7],"armor_glint":[0],"spidereyes":[0],"terrain":[0,6,7],"entities":[0,6,7],"water":[0,6,7],"clouds":[0,6],"weather":[0],"skybasic":[0]}
 
 static func classify(obj: Node) -> String:
 	return obj.get_meta("iris_program","entities" if obj.has_meta("iris_entity_id") else "terrain")
@@ -78,7 +78,7 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain") -> 
 			groups.append([weakref(obj),mm,limit])
 			capacity += limit
 	if family == "terrain":
-		for label in ["entities"]+ORDER:
+		for label in ["entities","skybasic"]+AFTER_ENTITIES:
 			if not needed.has(label): continue
 			var child: RefCounted = get_script().new()
 			if not await child.setup(scene,zip,capture,label):
@@ -103,7 +103,7 @@ func translate(src: String, vs: bool) -> String:
 	if not vs:
 		re.compile(r"\buniform\s+int\s+entityId\s*;")
 		src = re.sub(src,"")
-	if vs and family in ["weather","skybasic"]:
+	if vs and family in ["weather","skybasic","spidereyes","armor_glint"]:
 		src = "uniform mat4 gbufferProjection, gbufferModelView; uniform vec3 cameraPosition, skyColor;\n"+src
 	if not vs and family == "skybasic":
 		src = src.replace("gl_FragCoord","vec4(gl_FragCoord.x,viewHeight-gl_FragCoord.y,gl_FragCoord.zw)")
@@ -321,8 +321,8 @@ func _pipeline(fb: RID) -> bool:
 		depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS
 		var blend := RDPipelineColorBlendState.new()
 		blend.attachments = [RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new()]
-		if family == "skybasic": depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL
-		if family in ["skybasic","weather","clouds"]: depth.enable_depth_write = false
+		if family in ["skybasic","spidereyes","armor_glint"]: depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL
+		if family in ["skybasic","weather","clouds","spidereyes","armor_glint"]: depth.enable_depth_write = false
 		for i in 3:
 			var att := blend.attachments[i]
 			if i >= MRT[family].size():
@@ -330,6 +330,12 @@ func _pipeline(fb: RID) -> bool:
 				att.write_g = false
 				att.write_b = false
 				att.write_a = false
+			elif i == 0 and family in ["armor_glint","spidereyes"]:
+				att.enable_blend = true
+				att.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_COLOR if family == "armor_glint" else RenderingDevice.BLEND_FACTOR_SRC_ALPHA
+				att.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
+				att.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ZERO
+				att.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
 			elif i == 0 and family in ["water","weather","clouds"]:
 				att.enable_blend = true
 				att.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_ALPHA
@@ -366,7 +372,7 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	if layers.has("skybasic"): layers.skybasic._issue(list)
 	_issue(list)
 	if entities: entities._issue(list)
-	for label in ["clouds","water","weather"]:
+	for label in AFTER_ENTITIES:
 		if layers.has(label): layers[label]._issue(list)
 	rd.draw_list_end()
 	return true

@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.11.0 · prerequisites
+## 0.12.0 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -131,3 +131,13 @@ GPU regression: `godot --script iris/instances_test.gd -- ../packs/miniature-sha
 Miniature 2.19, world0 only. Before capture set mesh metadata **iris_program** to skybasic (one centered 2×2 QuadMesh in clip space, skyColor from uniforms), clouds (textured plane), water (iris_block_id=10008) or weather (rain quads). Keep proxy meshes out of the native camera via layers and disable their shadows. Water needs matching Godot proxy depth for Final. Override captured albedo via **iris_material** (BaseMaterial3D). Keep at least one opaque terrain receiver. Sky renders first at far depth, then opaque geometry, clouds, water and weather with fixed alpha blending and masked MRT writes. No general transparency sorting or custom properties blending. Geometry runs before the native transparent stage.
 
 Call fx.set_lightmap(image) after capture to queue a linear 16×16 RGBA8 image without mipmaps (block X, sky Y). Otherwise the generated ramp remains. This does not simulate Minecraft light propagation. Run layers_test.gd with the same ZIP argument as instances_test.gd. No third-party shaderpack included.
+
+## Special layers
+
+Miniature 2.19, world0 terrain mode: set **iris_program** before capture to **hand** (ordinary camera-relative model, writes 0/6/7), **spidereyes** (src alpha + one) or **armor_glint** (src color + one). The last two test depth but do not write it, and add to color 0 only. Use a Camera3D child with streamed transforms for held props. Provide your own UVs and textures. No dedicated held-item projection, animation or Minecraft lighting simulation.
+
+The terrain path now links the original final.vsh (texUV/ftransform profile) to final.fsh on a fullscreen triangle. Other post modes retain compute translation. Godot still handles output tonemapping. Version checks in shaders.properties recognize simple numeric MC_VERSION comparisons (12104); unknown expressions are not proof of a disabled stage. Colorwheel mod programs are not implemented. This is not full Iris parity.
+
+Run from the host project:
+
+    godot --path . --script iris/special_test.gd -- /absolute/path/to/miniature-shader.zip
