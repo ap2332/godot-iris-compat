@@ -2,6 +2,8 @@
 
 [English](README.md) · Español
 
+[0.13.0 · Iluminación estática](LIGHT.md) · `iris_light_uv2`
+
 Subconjunto de posprocesado de pantalla completa de Iris para Godot 4.5.1 Forward+ / Vulkan. No es Iris completo.
 
 Coloca el repositorio en res://iris/ y carga solo archivos ZIP de confianza como en el ejemplo.

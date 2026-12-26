@@ -2,6 +2,8 @@
 
 [English](README.md) · Deutsch
 
+[0.13.0 · Statische Beleuchtung](LIGHT.md) · `iris_light_uv2`
+
 Teilmenge der Iris-Vollbildnachbearbeitung für Godot 4.5.1 Forward+ / Vulkan. Kein vollständiges Iris.
 
 Lege das Repository in res://iris/ ab und lade wie im Beispiel nur vertrauenswürdige ZIP-Dateien.

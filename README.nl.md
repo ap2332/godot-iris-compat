@@ -2,6 +2,8 @@
 
 [English](README.md) · Nederlands
 
+[0.13.0 · Statische verlichting](LIGHT.md) · `iris_light_uv2`
+
 Gedeeltelijke Iris-nabewerking op volledig scherm voor Godot 4.5.1 Forward+ / Vulkan.
 
 Plaats de repository in res://iris/ en laad alleen vertrouwde ZIP-bestanden zoals in het voorbeeld.

@@ -201,6 +201,7 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	var tint := mat.albedo_color if mat else Color.WHITE
 	var id := float(obj.get_meta("iris_block_id",0))
 	var light: Vector2 = obj.get_meta("iris_light_uv",Vector2(.03125,.96875))
+	var use_uv2: bool = obj.get_meta("iris_light_uv2",false) and a[Mesh.ARRAY_TEX_UV2] != null
 	var data := PackedFloat32Array()
 	data.resize(count*16)
 	for j in count:
@@ -208,6 +209,7 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 		var p: Vector3 = a[Mesh.ARRAY_VERTEX][k]
 		var n: Vector3 = a[Mesh.ARRAY_NORMAL][k]
 		var uv: Vector2 = a[Mesh.ARRAY_TEX_UV][k] if a[Mesh.ARRAY_TEX_UV] != null else Vector2.ZERO
+		if use_uv2: light = a[Mesh.ARRAY_TEX_UV2][k]
 		var c := tint
 		if mat and mat.vertex_color_use_as_albedo and a[Mesh.ARRAY_COLOR] != null: c *= a[Mesh.ARRAY_COLOR][k]
 		var b := j*16

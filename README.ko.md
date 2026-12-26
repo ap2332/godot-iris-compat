@@ -2,6 +2,8 @@
 
 [English](README.md) · 한국어
 
+[0.13.0 · 정적 조명](LIGHT.md) · `iris_light_uv2`
+
 Godot 4.5.1 Forward+ / Vulkan에서 Iris 전체 화면 후처리의 일부만 지원합니다.
 
 저장소를 res://iris/에 두고 아래 예제처럼 신뢰하는 ZIP만 불러오세요.

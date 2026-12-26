@@ -2,6 +2,8 @@
 
 [English](README.md) · 繁體中文
 
+[0.13.0 · 靜態光照傳播](LIGHT.md) · `iris_light_uv2`
+
 在 Godot 4.5.1 Forward+ / Vulkan 中執行部分 Iris 全螢幕後處理，並非完整的 Iris。
 
 將此儲存庫放入 res://iris/，參考下方範例載入可信任的 ZIP。
