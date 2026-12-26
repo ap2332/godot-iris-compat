@@ -1,0 +1,20 @@
+# Godot Iris Compat · experimental post-processing
+
+[English](README.md) · Deutsch
+
+Teilmenge der Iris-Vollbildnachbearbeitung für Godot 4.5.1 Forward+ / Vulkan. Kein vollständiges Iris.
+
+Lege das Repository in res://iris/ ab und lade wie im Beispiel nur vertrauenswürdige ZIP-Dateien.
+
+```gdscript
+var fx := preload("res://iris/effect.gd").new()
+
+func _ready():
+    var compositor := Compositor.new()
+    compositor.compositor_effects = [fx]
+    $WorldEnvironment.compositor = compositor
+    fx.loaded.connect(func(message, ok): print(ok, ": ", message))
+    fx.load_zip("res://example.zip")
+```
+
+Enthält KI-generierte Inhalte. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)

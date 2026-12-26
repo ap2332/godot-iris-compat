@@ -1,0 +1,20 @@
+# Godot Iris Compat · experimental post-processing
+
+[English](README.md) · 日本語
+
+Godot 4.5.1 Forward+ / Vulkan で Iris の全画面ポスト処理の一部を実行します。完全互換ではありません。
+
+リポジトリを res://iris/ に置き、下の例のように信頼できる ZIP のみを読み込んでください。
+
+```gdscript
+var fx := preload("res://iris/effect.gd").new()
+
+func _ready():
+    var compositor := Compositor.new()
+    compositor.compositor_effects = [fx]
+    $WorldEnvironment.compositor = compositor
+    fx.loaded.connect(func(message, ok): print(ok, ": ", message))
+    fx.load_zip("res://example.zip")
+```
+
+AI 生成コンテンツを含みます。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)

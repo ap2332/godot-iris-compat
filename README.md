@@ -1,5 +1,7 @@
 # Godot Iris Compat · experimental post-processing
 
+[繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [Nederlands](README.nl.md)
+
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript only. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
 ## Integration
@@ -41,3 +43,5 @@ void main() {
 - No vertex programs, fragment derivatives/discard, depth, MRT, geometry, shadows, properties, custom textures, history or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
 
 Run loader tests from this folder with `godot --headless --script tests.gd` (editor build). GPU rendering requires a graphical Vulkan session.
+
+Contains AI-generated content. Original material: choose [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md).
