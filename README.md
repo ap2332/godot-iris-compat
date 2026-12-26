@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.5.0 · prerequisites
+## 0.6.0 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -38,7 +38,7 @@ Set `fx.enabled = false` to bypass. Call `load_zip` again to replace the pack. C
 
 `fx.load_zip(path, -1, 0)` runs the normal chain. The last argument selects world0, world-1 or world1 by numeric ID. A dimension with fragment files takes precedence over the root; stages are never mixed across directories. Use `fx.load_zip(path, 1)` for **final-only preview** when final.fsh declares a single colortex1 input. This explicitly substitutes Godot scene color for that slot, skipping all composite stages; it is not full pack rendering. Preview never activates automatically.
 
-Preprocessed DRAWBUFFERS and RENDERTARGETS lists map gl_FragData slots to colortex0–15. Targets are viewport-sized RGBA16F, allocated on first write, independently flipped; each auxiliary input must be produced earlier in the same frame. The color context resets after a successful reload. MC_VERSION=12104 and MC_RENDER_QUALITY=1.0 are fixed compatibility defines, not auto-detected.
+Preprocessed DRAWBUFFERS and RENDERTARGETS lists map gl_FragData slots to colortex0–15. Targets are viewport-sized RGBA16F, allocated on first write, independently flipped; auxiliary inputs require a producer or an explicit bridge binding. The color context resets after a successful reload. MC_VERSION=12104 and MC_RENDER_QUALITY=1.0 are fixed compatibility defines, not auto-detected.
 
 ## Supported profile
 
@@ -65,7 +65,7 @@ Contains AI-generated content. Original material: choose [MIT-0](LICENSE-mit-0.m
 
 ### Phase validation
 
-Use `with_opaque_depth()` for deferred. Scene color is written back before transparent draws. Auxiliary targets persist across that boundary, not across frames. `depthtex0` refers to the opaque snapshot before transparency and resolved scene depth afterward. Previous projection and view are initialized from the current camera on the first frame. Use one effect per camera. `OUTSIDE SUBSET` lists additional fragment and compute candidates, not necessarily active programs. Successful loading only validates the supported subset.
+Use `with_opaque_depth()` for deferred. Scene color is written back before transparent draws. Auxiliary targets persist across that boundary; eligible history targets also persist across frames. `depthtex0` refers to the opaque snapshot before transparency and resolved scene depth afterward. Previous projection and view are initialized from the current camera on the first frame. Use one effect per camera. `OUTSIDE SUBSET` lists additional fragment and compute candidates, not necessarily active programs. Successful loading only validates the supported subset.
 
 From a Forward+ project run `godot --script res://iris/gpu_test.gd`. This checks transparent blending between passes and MRT transfer by reading back center and corner pixels. It does not test pack-specific geometry or shadows.
 
@@ -74,3 +74,9 @@ From a Forward+ project run `godot --script res://iris/gpu_test.gd`. This checks
 Before loading any ZIP, after adding scene meshes to the tree, call `if not await fx.capture_static_shadows(self, light, Vector3.ZERO, 80.0, 2048): return`. One snapshot per effect. Two orthographic D32 maps span ±radius around the center. Light-space +Z points toward the light. `shadowtex0` includes translucent casters, `shadowtex1` excludes them; both support raw and comparison sampling. `shadowcolor0` holds nearest caster tint/opacity, `shadowcolor1` encodes a rasterized face normal. These are bridge conventions, not pack-defined encodings. Four maps use 64 MiB at 2048², excluding temporary geometry. Matrices use world coordinates, not camera-relative coordinates.
 
 Supports static triangle MeshInstance3D descendants and constant material color or linear `iris_shadow_tint` Color metadata. No skinning, movement, cutout textures, shader displacement, shadow distortion or ZIP shadow programs. Godot lighting remains active. Run `godot --script res://iris/shadow_test.gd` inside the host project to check depth, color, projection and comparison sampling.
+
+### Scene bridge (experimental)
+
+`shaders/iris-bridge.txt` containing `normal-material` opts into a fullscreen adapter. When requested, it converts Forward+ normals to world space (4) and encodes smoothness, a uniform mask and sky factor (6). It also recognizes a narrow terrain source signature. Another profile copies lit scene color to 1. These are approximations, not original geometry programs. Only set `fx.dry_terrain_only = true` before loading for opaque dry terrain without entity draws: in the normal profile this permits declared clear-only inputs 3/12/13. Keep it off for other scenes.
+
+Read-before-write targets with `colortexNClear = false` and an actual writer get per-view history. Selected properties bind ZIP PNGs and raw R8/RGB16F volumes (64 MiB decoded budget, not a decompression limit). A narrow linker handles selected vertex-independent fullscreen expressions, not general VSH execution. Run `godot --script res://iris/bridge_test.gd` for the GPU readback test. Third-party packs may have separate licensing and attribution requirements.

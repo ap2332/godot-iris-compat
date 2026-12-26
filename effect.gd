@@ -16,6 +16,12 @@ var has_deferred := false
 var previous_view := Projection()
 var previous_projection := Projection()
 var opaque_program := []
+## Only opt in for fully opaque, dry terrain scenes without entity programs.
+var dry_terrain_only := false
+var clear_targets := []
+var history := []
+var active_textures := []
+var needs_normals := false
 var external := {}
 var shadow_capture: RefCounted
 
@@ -96,6 +102,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	var summary := " → ".join(passes.keys())
 	if pack.final_input >= 0:
 		summary = "Preview: final / colortex%d" % pack.final_input
+	if pack.bridge != "": summary += " / " + pack.bridge
 	if not pack.unhandled.is_empty(): summary += " (partial)"
 	var early := {}
 	var post_writes := 0
@@ -114,7 +121,10 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		call_deferred("emit_signal", "loaded", "No scene color output", false)
 		return
 	if post_writes % 2: passes["post_copy"] = _copy_source(pack, "post_copy")
-	var available := [0, -1, -2]
+	var available := [0, -1, -2, -5]
+	available.append_array(pack.resources.assets.keys())
+	available.append_array(pack.history)
+	if dry_terrain_only: available.append_array(pack.empty_channels)
 	for slot in bindings:
 		if rd.texture_is_valid(bindings[slot][0]) and bindings[slot][1].is_valid(): available.append(slot)
 	var need_opaque := not early.is_empty()
@@ -182,6 +192,22 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		noise_sampler = rd.sampler_create(state)
 	for ids in pack.inputs.values():
 		if -2 in ids and not noise.is_valid(): noise = _make_noise()
+	var fresh := []
+	for slot in pack.resources.assets:
+		var asset: Array = pack.resources.assets[slot]
+		var tex := rd.texture_create(asset[0], RDTextureView.new(), [asset[1]])
+		if not tex.is_valid():
+			for rid in fresh: rd.free_rid(rid)
+			_release(next)
+			call_deferred("emit_signal", "loaded", "Texture upload failed", false)
+			return
+		fresh.append(tex)
+		bindings[slot] = [tex,noise_sampler]
+	history = pack.history.duplicate()
+	clear_targets = pack.empty_channels.duplicate() if dry_terrain_only else []
+	needs_normals = pack.bridge == "normal-material"
+	for rid in active_textures: rd.free_rid(rid)
+	active_textures = fresh
 	rebuild = true
 	_release(programs)
 	deferred_sides = early
@@ -215,6 +241,7 @@ func _notification(what: int) -> void:
 		for program in programs:
 			rd.free_rid(program[0])
 			if program[5].is_valid(): rd.free_rid(program[5])
+		for rid in active_textures: rd.free_rid(rid)
 		for rid in [sampler, nearest, noise_sampler, noise]:
 			if rid.is_valid(): rd.free_rid(rid)
 
@@ -266,6 +293,12 @@ func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector
 	var proj := gl_clip * gpu_projection
 	var camera := scene.get_cam_transform()
 	var values := {
+		"irisFog_start": 0.0, "irisFog_end": proj.get_z_far(), "irisFog_scale": 1.0/proj.get_z_far(),
+		"aspectRatioInverse":float(size.y)/size.x, "fovYInverse":0.5/atan(1.0/proj.y.y),
+		"frameTimeSmooth": elapsed-last_time if frame>1 else 1.0/60.0,
+		"framemod4": frame%4, "framemod8": frame%8, "framemod600":frame%600,
+		"eyePosition":camera.origin, "playerLookVector":-camera.basis.z,
+		"frameMod":frame%16, "irisSkyLight": 1.0, "irisMaterialMask": 0.0,
 		"viewWidth": size.x, "viewHeight": size.y, "aspectRatio": float(size.x)/size.y,
 		"texelSize": Vector2(1.0/size.x,1.0/size.y), "pixelSizeX": 1.0/size.x, "pixelSizeY": 1.0/size.y,
 		"frameTimeCounter": elapsed, "frameCounter": frame, "frameTime": elapsed-last_time if frame>1 else 0.0,
@@ -294,9 +327,19 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 			var key := StringName("opaque%d" % view)
 			if not buffers.has_texture(&"iris_opaque", key): return
 			textures[-4] = buffers.get_texture(&"iris_opaque", key)
+		for id in history + clear_targets:
+			var key := StringName("history%d_%d" % [view,id])
+			if not buffers.has_texture(&"iris", key):
+				buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+					RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT,
+					RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+				rd.texture_clear(buffers.get_texture(&"iris", key), Color(0,0,0,0),0,1,0,1)
+			textures[id] = buffers.get_texture(&"iris", key)
 		var sides := {}
 		if early:
 			textures[-1] = textures[-4]
+			if needs_normals:
+				textures[-5] = buffers.get_texture_slice(&"forward_clustered", &"normal_roughness",view,0,1,1)
 		else:
 			# The scene layer now includes transparent draws. Restore only auxiliary MRTs.
 			sides = deferred_sides.duplicate()
@@ -323,7 +366,7 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					var key := StringName("color%d_%d_%d" % [view, id, sides[id]])
 					if not buffers.has_texture(&"iris", key):
 						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
-							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT,
+							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT,
 							RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 					dest = buffers.get_texture(&"iris", key)
 				textures[id] = dest
@@ -339,6 +382,10 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 				ubo.add_id(program[5])
 				uniforms.append(ubo)
 			_dispatch(program, uniforms, size)
+		if not early:
+			for id in history:
+				var dest := buffers.get_texture(&"iris", StringName("history%d_%d" % [view,id]))
+				rd.texture_copy(textures[id],dest,Vector3.ZERO,Vector3.ZERO,Vector3(size.x,size.y,1),0,0,0,0)
 
 func _dispatch(program: Array, uniforms: Array[RDUniform], size: Vector2i) -> void:
 	var bindings := UniformSetCacheRD.get_cache(program[0], 0, uniforms)

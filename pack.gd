@@ -8,6 +8,12 @@ var expanded := 0
 var directory := ""
 var supplied := {}
 var comparisons := {}
+var clearable := []
+var empty_channels := []
+var history := []
+var persistent := []
+var resources := preload("textures.gd").new()
+var bridge := ""
 var blocks := {}
 var inputs := {}
 var outputs := {}
@@ -17,6 +23,12 @@ var final_input := -1
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
 	unhandled.clear()
+	history.clear()
+	clearable.clear()
+	empty_channels.clear()
+	persistent.clear()
+	resources = preload("textures.gd").new()
+	bridge = ""
 	files.clear()
 	blocks.clear()
 	inputs.clear()
@@ -39,6 +51,11 @@ func read_passes(dimension: int) -> Dictionary:
 		if name in files: return fail("Duplicate archive entry: " + name)
 		files[name] = null
 		if name.begins_with(prefix) and name.ends_with(".fsh"): directory = prefix
+	if files.has("shaders/shaders.properties"):
+		resources.index_properties(archive.read_file("shaders/shaders.properties").get_string_from_utf8())
+	var linker := preload("varyings.gd").new()
+	var preserve := RegEx.new()
+	preserve.compile(r"\bconst\s+bool\s+colortex([0-9]+)Clear\s*=\s*(true|false)\s*;")
 	var passes := {}
 	var stages := []
 	if final_input < 0:
@@ -59,10 +76,69 @@ func read_passes(dimension: int) -> Dictionary:
 			var pp := preload("preprocess.gd").new()
 			text = pp.run(text)
 			error = pp.error
-		if error == "": passes[stage] = translate(text, stage)
+		var vsh := directory + stage + ".vsh"
+		if error == "" and final_input < 0 and files.has(vsh) and linker.input.search(text) and "sunVec" in text:
+			var vertex := expand(vsh,[])
+			if error == "":
+				text = linker.link(text,vertex)
+				error = linker.error
+		if error == "":
+			for m in preserve.search_all(text):
+				var id := m.get_string(1).to_int()
+				var group := persistent if m.get_string(2) == "false" else clearable
+				if id not in group: group.append(id)
+			passes[stage] = translate(text, stage)
 		if error != "": return fail(name + ": " + error)
 	if passes.is_empty(): return fail("No matching fullscreen pass in " + directory)
+	if final_input < 0:
+		var generated := _scene_inputs()
+		if error != "": return {}
+		if generated != "":
+			var ordered := {"deferred_bridge":generated}
+			ordered.merge(passes)
+			return ordered
 	return passes
+
+func _scene_inputs() -> String:
+	var needed := []
+	var produced := [0]
+	for stage in inputs:
+		for id in inputs[stage]:
+			if id > 0 and id not in produced and id not in needed: needed.append(id)
+		produced.append_array(outputs[stage])
+	for id in needed:
+		if id in persistent and id in produced: history.append(id)
+	var terrain := "shaders/program/gbuffers_terrain.glsl"
+	var solid := "shaders/src/writebuffers.glsl"
+	var config: String = archive.read_file("shaders/iris-bridge.txt").get_string_from_utf8().strip_edges() if files.has("shaders/iris-bridge.txt") else ""
+	if config == "normal-material" or (files.has(terrain) and "smoothnessD, materialMask, skyLightFactor" in archive.read_file(terrain).get_string_from_utf8()):
+		var ids := []
+		if 4 in needed: ids.append(4)
+		if 6 in needed: ids.append(6)
+		if ids.is_empty(): return ""
+		bridge = "normal-material"
+		for id in [3,12,13]:
+			if id in clearable and id in needed: empty_channels.append(id)
+		for id in ids: history.erase(id)
+		var code := "/* RENDERTARGETS: " + ",".join(ids.map(func(i): return str(i))) + " */\n" + NORMAL_MATERIAL
+		for i in ids.size():
+			code += "gl_FragData[%d] = " % i + ("vec4(worldNormal,1.);" if ids[i] == 4 else "vec4(1.-roughness,irisMaterialMask/255.,irisSkyLight,1.);")
+		return translate(code+"}","deferred_bridge")
+	if files.has(solid) and files.has(directory+"gbuffers_terrain.fsh") and "GBUFFER_TERRAIN" in archive.read_file(directory+"gbuffers_terrain.fsh").get_string_from_utf8() and 1 in needed:
+		bridge = "lit-color"
+		return translate("/* DRAWBUFFERS:1 */ uniform sampler2D colortex0; void main(){gl_FragData[0]=texture(colortex0,texcoord);}","deferred_bridge")
+	return ""
+
+const NORMAL_MATERIAL := """
+uniform sampler2D irisNormalRoughness;
+uniform mat4 gbufferModelViewInverse;
+uniform float irisSkyLight, irisMaterialMask;
+void main(){
+ vec4 nr=texelFetch(irisNormalRoughness,ivec2(gl_GlobalInvocationID.xy),0);
+ // Forward+ uses the upper half for the dynamic GI flag.
+ float roughness=clamp(min(nr.a,1.-nr.a)*(255./127.),0.,1.);
+ vec3 worldNormal=normalize(mat3(gbufferModelViewInverse)*(nr.xyz*2.-1.));
+"""
 
 func fail(message: String) -> Dictionary:
 	error = message
@@ -127,6 +203,11 @@ func translate(text: String, stage := "copy") -> String:
 	text = re.sub(text, " ", true)
 	re.compile(r"\b(?:noperspective\s+)?(?:varying|in)\s+vec2\s+(?:texcoord|texCoord)\s*;")
 	text = re.sub(text, "", true)
+	for field in ["start", "end", "density", "scale", "color"]:
+		re.compile("\\bgl_Fog\\s*\\.\\s*" + field + "\\b")
+		if re.search(text):
+			var kind := "vec4" if field == "color" else "float"
+			text = "uniform " + kind + " irisFog_" + field + ";\n" + re.sub(text, "irisFog_" + field, true)
 	var block := preload("uniforms.gd").new()
 	text = block.extract(text)
 	if block.error != "":
@@ -145,13 +226,21 @@ func translate(text: String, stage := "copy") -> String:
 		var name := m.get_string(2)
 		word.compile("\\b" + name + "\\b")
 		if not word.search(text) or name in names: continue
-		if m.get_string(1) != "sampler2D" and not (m.get_string(1) == "sampler2DShadow" and name in supplied):
+		var asset := -99
+		if name not in supplied and not resources.entries.is_empty():
+			asset = resources.resolve(archive,stage,name,m.get_string(1))
+			if resources.error != "":
+				error = resources.error
+				return ""
+		if asset == -99 and m.get_string(1) != "sampler2D" and not (m.get_string(1) == "sampler2DShadow" and name in supplied):
 			error = "Unsupported sampler: " + name + " " + m.get_string(1)
 			return ""
 		var id: int = aliases.get(name, -99)
 		if name.begins_with("colortex") and name.substr(8).is_valid_int(): id = name.substr(8).to_int()
 		if name in supplied: id = supplied[name]
 		if m.get_string(1) == "sampler2DShadow" and comparisons.has(name): id = comparisons[name]
+		if asset != -99: id = asset
+		if name == "irisNormalRoughness" and stage == "deferred_bridge": id = -5
 		if id == -99 or id > 15:
 			error = "Unsupported sampler: " + name
 			return ""
@@ -167,6 +256,8 @@ func translate(text: String, stage := "copy") -> String:
 layout(local_size_x=8,local_size_y=8) in;
 #define texture2D texture
 #define texture2DLod textureLod
+#define shadow2D(s,p) vec4(texture(s,p))
+#define shadow2DLod(s,p,l) vec4(textureLod(s,p,l))
 vec2 texcoord, texCoord;
 """
 	if not block.fields.is_empty():

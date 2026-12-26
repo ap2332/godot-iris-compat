@@ -4,6 +4,7 @@ var owner_ref: WeakRef
 
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT
+	needs_normal_roughness = true
 	access_resolved_color = true
 	access_resolved_depth = true
 
