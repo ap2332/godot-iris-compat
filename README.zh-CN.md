@@ -22,3 +22,5 @@ func _ready():
 包含 AI 生成内容。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)
 
 0.7.0 · 固定光源下可手动刷新移动网格阴影: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
+
+0.8.0 · Miniature 2.19 — 原包阴影测试，非完整兼容. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)

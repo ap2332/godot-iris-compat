@@ -26,3 +26,5 @@ func _ready():
 0.6.0：新增 Forward+ 世界法線、平滑度轉接、跨幀歷史、ZIP PNG 與部分 3D 紋理。僅限無降雨、透明材質與實體繪製的靜態地形才可啟用 `dry_terrain_only`。不等於執行原包幾何程式。
 
 0.7.0 · 固定光源下可手動刷新移動網格陰影: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
+
+0.8.0 · Miniature 2.19 — 原包陰影測試，非完整相容. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)

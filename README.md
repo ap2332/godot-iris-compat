@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.7.0 · prerequisites
+## 0.8.0 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -57,7 +57,7 @@ void main() {
 - Literal quoted includes relative to the source or `/` for `shaders/`. Lazy ZIP reads; includes expand before conditionals. 4 MiB unique source, 16M expanded characters, 32 levels.
 - `colortex0`–`colortex15`, `texcoord` or `texCoord` (top-left origin), approximate `gl_FragCoord.xy`, `texture2D`, `texture2DLod`, `gl_FragColor` or `gl_FragData[n]`. Float `aspectRatio`, `viewWidth`, `viewHeight`, `frameTimeCounter` (engine uptime); int `frameCounter` (active callbacks). Declare each uniform separately.
 - `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups before and after transparent geometry, with one scratch texture for scene color and up to two per auxiliary target (8 bytes/pixel each). Odd scene-write counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
-- No vertex programs, fragment derivatives/discard, runtime variable MRT layouts, pack geometry, pack shadow programs, general properties evaluation, arbitrary textures or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
+- No general vertex programs, fragment derivatives/discard, runtime variable MRT layouts, pack gbuffers, general pack shadow programs, general properties evaluation, arbitrary textures or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
 
 Run loader tests from this folder with `godot --headless --script tests.gd` (editor build). GPU rendering requires a graphical Vulkan session.
 
@@ -73,10 +73,26 @@ From a Forward+ project run `godot --script res://iris/gpu_test.gd`. This checks
 
 Before loading any ZIP, after adding scene meshes to the tree, call `if not await fx.capture_static_shadows(self, light, Vector3.ZERO, 80.0, 2048): return`. One fixed light volume per effect. After moving casters, call `await fx.refresh_shadows(self)` from the main thread. Wait for completion before requesting another update. Refresh reuses the maps and pipeline but rebuilds triangles on the CPU; avoid large crowds or automatic per-frame updates. Two orthographic D32 maps span ±radius around the center. Light-space +Z points toward the light. `shadowtex0` includes translucent casters, `shadowtex1` excludes them; both support raw and comparison sampling. `shadowcolor0` holds nearest caster tint/opacity, `shadowcolor1` encodes a rasterized face normal. These are bridge conventions, not pack-defined encodings. Four maps use 64 MiB at 2048², excluding temporary geometry. Matrices use world coordinates, not camera-relative coordinates.
 
-Supports triangle MeshInstance3D and visible 3D MultiMeshInstance3D instances and constant material color or linear `iris_shadow_tint` Color metadata. No skinning, per-instance colors, cutout textures, shader displacement, shadow distortion or ZIP shadow programs. Godot lighting remains active. Run `godot --script res://iris/shadow_test.gd` inside the host project to check depth, color, projection and comparison sampling.
+Supports triangle MeshInstance3D and visible 3D MultiMeshInstance3D instances and constant material color or linear `iris_shadow_tint` Color metadata. No skinning, per-instance colors, cutout textures, shader displacement, shadow distortion or ZIP shadow programs in the default mode. Godot lighting remains active. Run `godot --script res://iris/shadow_test.gd` inside the host project to check depth, color, projection and comparison sampling.
 
 ### Scene bridge (experimental)
 
 `shaders/iris-bridge.txt` containing `normal-material` opts into a fullscreen adapter. When requested, it converts Forward+ normals to world space (4) and encodes smoothness, a uniform mask and sky factor (6). It also recognizes a narrow terrain source signature. Another profile copies lit scene color to 1. These are approximations, not original geometry programs. Only set `fx.dry_terrain_only = true` before loading for opaque dry terrain without entity draws: in the normal profile this permits declared clear-only inputs 3/12/13. Keep it off for other scenes.
 
 Read-before-write targets with `colortexNClear = false` and an actual writer get per-view history. Selected properties bind ZIP PNGs and raw R8/RGB8/RGB16F volumes (64 MiB decoded budget, not a decompression limit). A narrow linker handles selected vertex-independent fullscreen expressions, not general VSH execution. Run `godot --script res://iris/bridge_test.gd` for the GPU readback test. Third-party packs may have separate licensing and attribution requirements.
+
+## ZIP shadow pairs
+
+Opt in **before** loading post effects. Pass a trusted ZIP as the last argument: `await fx.capture_static_shadows(self, light, Vector3.ZERO, 80.0, 2048, path)`. Check the returned bool. No automatic fallback. Create a new effect to change the pair. The program runs at capture and explicit refresh, not each frame. Fixed world0 light volume. This is a raster draw, not a fragment-to-compute conversion.
+
+Tested with Miniature 2.19. Light-space positions, UV0, material alpha, optional MeshInstance3D/MultiMeshInstance3D metadata `iris_block_id`, BaseMaterial3D albedo texture (white for untextured surfaces), simple varyings, two RGBA outputs and separate stage UBOs. Only shadow view/projection and their inverses are supplied; other uniforms use defaults. No atlas transforms, lightmaps, arbitrary attributes, voxel writes, general sampler sets or full pack geometry. Distorted maps require a matching receiver. Miniature's final fragment alone is **not** that receiver.
+
+Host project commands (Forward+/Vulkan, glslang installed):
+
+```sh
+godot --script iris/shadow_state_test.gd
+godot --script iris/pack_shadow_test.gd -- ../packs/miniature-shader.zip
+godot --script iris/shadow_probe.gd -- ../packs/*.zip
+```
+
+The probe only compiles stage sources. The two tests draw and read pixels. The second requires a user-supplied ZIP.

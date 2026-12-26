@@ -235,6 +235,12 @@ func translate(text: String, stage := "copy") -> String:
 		error = block.error
 		return ""
 	blocks[stage] = block
+	re.compile(r"\buniform\s+([ui]?sampler\w+)\s+(\w+(?:\s*,\s*\w+)+)\s*;")
+	for group in re.search_all(text):
+		var separate := ""
+		for item in group.get_string(2).split(","):
+			separate += "uniform %s %s; " % [group.get_string(1),item.strip_edges()]
+		text = text.replace(group.get_string(),separate)
 	re.compile(r"\buniform\s+([ui]?sampler\w+)\s+(\w+)\s*;")
 	var declarations := re.search_all(text)
 	text = re.sub(text, "", true)

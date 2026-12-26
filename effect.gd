@@ -25,9 +25,16 @@ var needs_normals := false
 var external := {}
 var shadow_capture: RefCounted
 
-func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vector3, radius := 64.0, resolution := 1024) -> bool:
+func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vector3, radius := 64.0, resolution := 1024, shadow_zip := "") -> bool:
 	if shadow_capture != null: return false
 	shadow_capture = preload("shadow.gd").new()
+	if not shadow_zip.is_empty():
+		var adapter := preload("shadow_program.gd").new()
+		if not adapter.read(shadow_zip):
+			print("Shadow program: ",adapter.error)
+			shadow_capture = null
+			return false
+		shadow_capture.program = adapter
 	if not await shadow_capture.capture(scene, light, center, radius, resolution):
 		shadow_capture = null
 		return false

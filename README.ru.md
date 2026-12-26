@@ -22,3 +22,5 @@ func _ready():
 Включает материалы, созданные ИИ. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)
 
 0.7.0 · Ручное обновление теней при фиксированном свете: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
+
+0.8.0 · Miniature 2.19 — Тест теней, частичная поддержка. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)

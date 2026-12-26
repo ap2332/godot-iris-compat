@@ -23,6 +23,11 @@ void main(){
  normal = vec4(normalize(cross(dFdx(lightPos),dFdy(lightPos)))*0.5+0.5,1.0);
 }
 """
+var program: RefCounted
+var state_buffers := {}
+var material_sampler: RID
+var white: RID
+var materials := []
 var owned := []
 var maps := {}
 var values := {}
@@ -71,6 +76,7 @@ func refresh(scene: Node) -> bool:
 	if vertices.is_empty(): vertices.resize(3) # Empty scene still clears maps.
 	RenderingServer.call_on_render_thread(_render)
 	var success: bool = await finished
+	materials.clear()
 	busy = false
 	return success
 
@@ -81,11 +87,29 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 		var color := mat.albedo_color.srgb_to_linear() if mat else Color.WHITE
 		if obj.has_meta("iris_shadow_tint"): color = obj.get_meta("iris_shadow_tint")
 		if color.a <= 0: continue
-		var group: Dictionary = groups[1 if color.a < 1.0 else 0]
-		if not group.has(color): group[color] = PackedVector3Array()
 		var arrays := mesh.surface_get_arrays(i)
 		var points: PackedVector3Array = transform * arrays[Mesh.ARRAY_VERTEX]
 		var indices = arrays[Mesh.ARRAY_INDEX]
+		if program:
+			var first := vertices.size()/2
+			var count: int = points.size() if indices == null or indices.is_empty() else indices.size()
+			var uv = arrays[Mesh.ARRAY_TEX_UV]
+			var id := float(obj.get_meta("iris_block_id",0))
+			var packed := PackedVector3Array()
+			packed.resize(count*2)
+			for j in count:
+				var idx: int = j if indices == null or indices.is_empty() else indices[j]
+				var st: Vector2 = uv[idx] if uv != null and idx < uv.size() else Vector2.ZERO
+				packed[2*j] = points[idx]
+				packed[2*j+1] = Vector3(st.x,st.y,id)
+			vertices.append_array(packed)
+			var tex := mat.albedo_texture if mat else null
+			if tex: materials.append(tex)
+			var pc := PackedFloat32Array([color.r,color.g,color.b,color.a,1/extent,1/extent,.5/extent,first])
+			batches.append([first,count,pc.to_byte_array(),color.a < 1.,tex.get_rid() if tex else RID()])
+			continue
+		var group: Dictionary = groups[1 if color.a < 1.0 else 0]
+		if not group.has(color): group[color] = PackedVector3Array()
 		if indices == null or indices.is_empty(): group[color].append_array(points)
 		else:
 			var faces := PackedVector3Array()
@@ -117,8 +141,8 @@ var framebuffers := []
 
 func _compile() -> bool:
 	var src := RDShaderSource.new()
-	src.source_vertex = VERT
-	src.source_fragment = FRAG
+	src.source_vertex = program.vertex if program else VERT
+	src.source_fragment = program.fragment if program else FRAG
 	var spv := rd.shader_compile_spirv_from_source(src)
 	if spv.compile_error_vertex or spv.compile_error_fragment:
 		push_error(spv.compile_error_vertex + spv.compile_error_fragment)
@@ -136,12 +160,49 @@ func _draw() -> bool:
 	u.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 	u.binding = 0
 	u.add_id(buffer)
-	var uniforms := rd.uniform_set_create([u],shader,0)
+	var sets := {}
+	if program:
+		var state_bindings: Array[RDUniform] = [u]
+		for slot in program.blocks:
+			var bytes: PackedByteArray = program.blocks[slot].encode(values)
+			if not state_buffers.has(slot):
+				state_buffers[slot] = rd.uniform_buffer_create(bytes.size(),bytes)
+				owned.append(state_buffers[slot])
+			else: rd.buffer_update(state_buffers[slot],0,bytes.size(),bytes)
+			var binding := RDUniform.new()
+			binding.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
+			binding.binding = slot
+			binding.add_id(state_buffers[slot])
+			state_bindings.append(binding)
+		if not white.is_valid():
+			var fmt := RDTextureFormat.new()
+			fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+			fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+			white = rd.texture_create(fmt,RDTextureView.new(),[PackedByteArray([255,255,255,255])])
+			material_sampler = rd.sampler_create(RDSamplerState.new())
+			owned.append_array([white,material_sampler])
+		for batch in batches:
+			var key: RID = batch[4]
+			if sets.has(key): continue
+			var texture := RenderingServer.texture_get_rd_texture(key) if key.is_valid() else white
+			if not texture.is_valid():
+				rd.free_rid(buffer)
+				return false
+			var sampler := RDUniform.new()
+			sampler.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+			sampler.binding = 1
+			sampler.add_id(material_sampler)
+			sampler.add_id(texture)
+			var uniforms := state_bindings.duplicate()
+			uniforms.append(sampler)
+			sets[key] = rd.uniform_set_create(uniforms,shader,0)
+	else:
+		sets[RID()] = rd.uniform_set_create([u],shader,0)
 	if maps.is_empty(): _allocate()
-	var success := uniforms.is_valid() and not RID() in owned
+	var success := not RID() in sets.values() and not RID() in owned
 	for layer in [1,0]:
 		if not success: break
-		success = _pass(uniforms,framebuffers[layer],layer == 1)
+		success = _pass(sets,framebuffers[layer],layer == 1)
 	rd.free_rid(buffer)
 	return success
 
@@ -175,14 +236,14 @@ func _pipeline(fb: RID):
 	pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
 	owned.append(pipeline)
 
-func _pass(uniforms: RID, fb: RID, opaque: bool) -> bool:
+func _pass(sets: Dictionary, fb: RID, opaque: bool) -> bool:
 	if not pipeline.is_valid(): _pipeline(fb)
 	if not pipeline.is_valid(): return false
 	var list := rd.draw_list_begin(fb,RenderingDevice.DRAW_CLEAR_ALL,[Color.WHITE,Color(0.5,0.5,1)],1.0)
 	rd.draw_list_bind_render_pipeline(list,pipeline)
-	rd.draw_list_bind_uniform_set(list,uniforms,0)
 	for batch in batches:
 		if opaque and batch[3]: continue
+		rd.draw_list_bind_uniform_set(list,sets[batch[4] if program else RID()],0)
 		rd.draw_list_set_push_constant(list,batch[2],32)
 		rd.draw_list_draw(list,false,1,batch[1])
 	rd.draw_list_end()
