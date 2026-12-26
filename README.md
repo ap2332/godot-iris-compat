@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.8.0 · prerequisites
+## 0.9.1 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -57,7 +57,7 @@ void main() {
 - Literal quoted includes relative to the source or `/` for `shaders/`. Lazy ZIP reads; includes expand before conditionals. 4 MiB unique source, 16M expanded characters, 32 levels.
 - `colortex0`–`colortex15`, `texcoord` or `texCoord` (top-left origin), approximate `gl_FragCoord.xy`, `texture2D`, `texture2DLod`, `gl_FragColor` or `gl_FragData[n]`. Float `aspectRatio`, `viewWidth`, `viewHeight`, `frameTimeCounter` (engine uptime); int `frameCounter` (active callbacks). Declare each uniform separately.
 - `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups before and after transparent geometry, with one scratch texture for scene color and up to two per auxiliary target (8 bytes/pixel each). Odd scene-write counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
-- No general vertex programs, fragment derivatives/discard, runtime variable MRT layouts, pack gbuffers, general pack shadow programs, general properties evaluation, arbitrary textures or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
+- No general vertex programs, fragment derivatives/discard, runtime variable MRT layouts, general pack gbuffers, general pack shadow programs, general properties evaluation, arbitrary textures or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
 
 Run loader tests from this folder with `godot --headless --script tests.gd` (editor build). GPU rendering requires a graphical Vulkan session.
 
@@ -96,3 +96,19 @@ godot --script iris/shadow_probe.gd -- ../packs/*.zip
 ```
 
 The probe only compiles stage sources. The two tests draw and read pixels. The second requires a user-supplied ZIP.
+
+## Opaque geometry
+
+Trusted Miniature 2.19 world0 only. After installing the compositor pair, before loading any post programs:
+
+```gdscript
+if not await fx.capture_static_shadows(self, sun, Vector3.ZERO, 80., 2048, path): return
+if not await fx.capture_terrain(self): return
+fx.load_zip(path)
+```
+
+This snapshots visible opaque MeshInstance3D triangle surfaces with normals and BaseMaterial3D or no material. ShaderMaterial and transparent surfaces stay native. Set metadata before capture: iris_terrain=false excludes a mesh; iris_entity_id selects gbuffers_entities instead of gbuffers_terrain; iris_block_id sets mc_Entity.x; iris_light_uv is a normalized Vector2 (block, sky). Uses a generated 16×16 light ramp, not Minecraft lighting. At least one terrain mesh is required. Set worldTime, fogColor, skyColor, screenBrightness and eyeBrightnessSmooth via set_uniforms as appropriate.
+
+At runtime the single camera updates, but mesh transforms and materials are static. refresh_shadows only updates casters. Recreate the effect after changing geometry or the archive. No skinned meshes, MultiMesh receivers, pack water/sky, or full pack semantics. Fixed DRAWBUFFERS:067, RGBA16F and D32, shared depth, camera-relative shadow matrix. The pre-transparent merge preserves native pixels when the pack has no visible fragment. Godot still renders the scene and applies its own post-processing.
+
+GPU check: `godot --script iris/terrain_test.gd -- ../packs/miniature-shader.zip`. The fixture turns off native shadows and uses a different native material color as a control.
