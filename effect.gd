@@ -11,6 +11,10 @@ var previous_position := Vector3.ZERO
 var last_time := 0.0
 var rebuild := false
 var capture_requested := false
+var deferred_sides := {}
+var has_deferred := false
+var previous_view := Projection()
+var previous_projection := Projection()
 var opaque_program := []
 var external := {}
 var extra_values := {}
@@ -60,10 +64,15 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 		pack.supplied[name] = slot
 		bindings[slot] = external[name]
 	var passes := pack.load_zip(path, preview_input, dimension)
+	if preview_input < 0 and not pack.unhandled.is_empty():
+		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
 	if pack.error != "":
 		loaded.emit(pack.error, false)
 		return
 	RenderingServer.call_on_render_thread(_compile.bind(passes, pack, bindings))
+
+func _copy_source(pack: RefCounted, stage: String) -> String:
+	return pack.translate("uniform sampler2D colortex0; void main(){gl_FragColor=texelFetch(colortex0,ivec2(gl_GlobalInvocationID.xy),0);}", stage)
 
 func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> void:
 	rd = RenderingServer.get_rendering_device()
@@ -73,27 +82,37 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	var summary := " → ".join(passes.keys())
 	if pack.final_input >= 0:
 		summary = "Preview: final / colortex%d" % pack.final_input
-	var writes := 0
-	for stage in passes:
-		if 0 in pack.outputs[stage]: writes += 1
-	if not writes:
+	if not pack.unhandled.is_empty(): summary += " (partial)"
+	var early := {}
+	var post_writes := 0
+	var ordered := {}
+	for stage: String in passes:
+		if stage.begins_with("deferred"):
+			ordered[stage] = passes[stage]
+			for id in pack.outputs[stage]: early[id] = 1 - early.get(id, 0)
+		elif 0 in pack.outputs[stage]: post_writes += 1
+	if early.get(0,0) == 1:
+		ordered["deferred_copy"] = _copy_source(pack, "deferred_copy")
+		early[0] = 0
+	ordered.merge(passes)
+	passes = ordered
+	if not post_writes and 0 not in early:
 		call_deferred("emit_signal", "loaded", "No scene color output", false)
 		return
-	if writes % 2:
-		passes["copy"] = pack.translate("void main(){gl_FragColor=texelFetch(colortex0,ivec2(gl_GlobalInvocationID.xy),0);}")
+	if post_writes % 2: passes["post_copy"] = _copy_source(pack, "post_copy")
 	var available := [0, -1, -2]
 	for slot in bindings:
 		if rd.texture_is_valid(bindings[slot][0]) and bindings[slot][1].is_valid(): available.append(slot)
-	var need_opaque := false
+	var need_opaque := not early.is_empty()
 	for ids in pack.inputs.values():
 		if -4 in ids: need_opaque = true
 	if need_opaque and not capture_requested:
-		call_deferred("emit_signal", "loaded", "Use with_opaque_depth() for depthtex1/2", false)
+		call_deferred("emit_signal", "loaded", "Use with_opaque_depth() for deferred or depthtex1/2", false)
 		return
 	if need_opaque: available.append(-4)
 	for ids in pack.inputs.values():
 		if -1 in ids or need_opaque:
-			var ordered := {"depth": DEPTH}
+			ordered = {"depth": DEPTH}
 			ordered.merge(passes)
 			passes = ordered
 			pack.inputs.depth = [-3]
@@ -136,7 +155,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		var block = pack.blocks[stage]
 		var ubo := RID()
 		if not block.fields.is_empty(): ubo = rd.uniform_buffer_create(block.bytes.size())
-		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings])
+		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings, stage.begins_with("deferred")])
 		if stage == "depth" and need_opaque: next_opaque = next.back()
 	if not sampler.is_valid():
 		var state := RDSamplerState.new()
@@ -151,6 +170,9 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		if -2 in ids and not noise.is_valid(): noise = _make_noise()
 	rebuild = true
 	_release(programs)
+	deferred_sides = early
+	has_deferred = not early.is_empty()
+	frame = 0
 	programs = next
 	opaque_program = next_opaque
 	call_deferred("emit_signal", "loaded", summary, true)
@@ -182,7 +204,8 @@ func _notification(what: int) -> void:
 		for rid in [sampler, nearest, noise_sampler, noise]:
 			if rid.is_valid(): rd.free_rid(rid)
 
-func capture_opaque(buffers: RenderSceneBuffersRD) -> void:
+func before_transparency(data: RenderData) -> void:
+	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 	if opaque_program.is_empty() or not buffers: return
 	var size := buffers.get_internal_size()
 	if size.x < 1 or size.y < 1: return
@@ -203,12 +226,20 @@ func capture_opaque(buffers: RenderSceneBuffersRD) -> void:
 		dest.add_id(buffers.get_texture(&"iris_opaque", key))
 		_dispatch(opaque_program, [src, dest], size)
 
+	if has_deferred:
+		_update_frame(data, buffers, size)
+		_run(buffers, size, true)
+
 func _render_callback(kind: int, data: RenderData) -> void:
 	if kind != effect_callback_type or programs.is_empty(): return
 	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 	if not buffers: return
 	var size := buffers.get_internal_size()
 	if size.x < 1 or size.y < 1: return
+	if not has_deferred: _update_frame(data, buffers, size)
+	_run(buffers, size, false)
+
+func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector2i) -> void:
 	elapsed = Time.get_ticks_msec() * 0.001
 	frame += 1
 	if rebuild:
@@ -226,16 +257,22 @@ func _render_callback(kind: int, data: RenderData) -> void:
 		"frameTimeCounter": elapsed, "frameCounter": frame, "frameTime": elapsed-last_time if frame>1 else 0.0,
 		"cameraPosition": camera.origin, "previousCameraPosition": previous_position if frame>1 else camera.origin,
 		"near": proj.get_z_near(), "far": proj.get_z_far(), "eyeAltitude": camera.origin.y,
+		"gbufferPreviousProjection": previous_projection if frame > 1 else proj,
+		"gbufferPreviousModelView": previous_view if frame > 1 else Projection(camera.affine_inverse()),
 		"gbufferProjection": proj, "gbufferProjectionInverse": proj.inverse(),
 		"gbufferModelView": Projection(camera.affine_inverse()), "gbufferModelViewInverse": Projection(camera)
 	}
 	values.merge(extra_values,true)
+	previous_view = Projection(camera.affine_inverse())
+	previous_projection = proj
 	previous_position = camera.origin
 	last_time = elapsed
 	for program in programs:
 		if program[5].is_valid():
 			var bytes: PackedByteArray = program[4].encode(values)
 			rd.buffer_update(program[5], 0, bytes.size(), bytes)
+
+func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 	for view in buffers.get_view_count():
 		var textures := {0: buffers.get_color_layer(view), -3: buffers.get_depth_layer(view), -2: noise}
 		if not opaque_program.is_empty():
@@ -243,7 +280,15 @@ func _render_callback(kind: int, data: RenderData) -> void:
 			if not buffers.has_texture(&"iris_opaque", key): return
 			textures[-4] = buffers.get_texture(&"iris_opaque", key)
 		var sides := {}
+		if early:
+			textures[-1] = textures[-4]
+		else:
+			# The scene layer now includes transparent draws. Restore only auxiliary MRTs.
+			sides = deferred_sides.duplicate()
+			for id in sides:
+				if id != 0: textures[id] = buffers.get_texture(&"iris", StringName("color%d_%d_%d" % [view,id,sides[id]]))
 		for program in programs:
+			if program[7] != early: continue
 			var uniforms: Array[RDUniform] = []
 			for id in program[2]:
 				var input := RDUniform.new()
@@ -260,7 +305,7 @@ func _render_callback(kind: int, data: RenderData) -> void:
 				sides[id] = 1 - sides.get(id, 0)
 				var dest := buffers.get_color_layer(view)
 				if id != 0 or sides[id] != 0:
-					var key := StringName("color%d_%d" % [id, sides[id]])
+					var key := StringName("color%d_%d_%d" % [view, id, sides[id]])
 					if not buffers.has_texture(&"iris", key):
 						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT,

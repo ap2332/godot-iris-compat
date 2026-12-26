@@ -10,10 +10,12 @@ var supplied := {}
 var blocks := {}
 var inputs := {}
 var outputs := {}
+var unhandled := []
 var final_input := -1
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
+	unhandled.clear()
 	files.clear()
 	blocks.clear()
 	inputs.clear()
@@ -37,8 +39,18 @@ func read_passes(dimension: int) -> Dictionary:
 		files[name] = null
 		if name.begins_with(prefix) and name.ends_with(".fsh"): directory = prefix
 	var passes := {}
-	for i in range(100 if final_input >= 0 else 0, 101):
-		var stage := "final" if i == 100 else ("composite" if i == 0 else "composite" + str(i))
+	var stages := []
+	if final_input < 0:
+		for family in ["deferred", "composite"]:
+			for i in 100:
+				stages.append(family if i == 0 else family + str(i))
+	stages.append("final")
+	# Inventory only: properties may disable some candidates.
+	for path: String in files:
+		if path.get_base_dir() + "/" != directory: continue
+		if path.ends_with(".csh") or (path.ends_with(".fsh") and path.get_file().get_basename() not in stages):
+			unhandled.append(path.get_file())
+	for stage: String in stages:
 		var name := directory + stage + ".fsh"
 		if not files.has(name): continue
 		var text := expand(name, [])

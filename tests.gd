@@ -58,6 +58,10 @@ void main(){}
 	var data: PackedByteArray = pack.blocks.composite.encode({"viewWidth": 42.0, "cameraPosition":Vector3(2,4,6), "gbufferProjection": Projection(), "active": true, "samples":[3.0,5.0]})
 	assert(data.decode_float(0)==42.0 and data.decode_float(40)==6.0 and data.decode_float(108)==1.0)
 	assert(data.decode_s32(112)==1 and data.decode_float(144)==5.0)
+	archive({"deferred10.fsh":"void main(){}", "deferred2.fsh":"void main(){}", "composite.fsh":"void main(){}", "shadow.fsh":"", "setup.csh":"", "final.fsh":"void main(){}"})
+	assert(pack.load_zip(PATH).keys() == ["deferred2", "deferred10", "composite", "final"])
+	assert(pack.unhandled.size() == 2 and "setup.csh" in pack.unhandled and "shadow.fsh" in pack.unhandled)
+	assert(pack.load_zip(PATH, 0).keys() == ["final"])
 	for bad in [{"final.fsh": "#include \"final.fsh\""}, {"final.fsh": "#include \"absent.glsl\""},
 		{"final.fsh": "/* RENDERTARGETS: 0,16 */"}, {"gbuffers.fsh": ""}]:
 		archive(bad)

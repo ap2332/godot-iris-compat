@@ -4,7 +4,7 @@
 
 A narrow Iris-style shaderpack reader for **Godot 4.5.1 Forward+ / Vulkan**. GDScript with an external Khronos glslang preprocessor. Independent project, not affiliated with Iris or Mojang. Not a general Minecraft shaderpack runtime.
 
-## 0.3.0 · prerequisites
+## 0.4.0 · prerequisites
 
 Run `powershell -NoProfile -File setup.ps1` once from this folder on Windows x64. The script verifies and installs [Khronos glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0) under LocalAppData. Alternatively install it separately and set `IRIS_GLSLANG` to an absolute executable path (Linux default: /usr/bin/glslangValidator). External tools have their own licenses; no binaries are redistributed. Desktop only. A missing tool rejects the load, not a silent fallback.
 
@@ -42,7 +42,7 @@ Preprocessed DRAWBUFFERS and RENDERTARGETS lists map gl_FragData slots to colort
 
 ## Supported profile
 
-Use forward-slash paths from the ZIP root. `shaders/composite.fsh`, `composite1.fsh` … `composite99.fsh` (numeric order), then `shaders/final.fsh`; any subset. Example `shaders/final.fsh`:
+Use forward-slash paths from the ZIP root. `shaders/deferred.fsh` through `deferred99.fsh` before transparency, then `shaders/composite.fsh`, `composite1.fsh` … `composite99.fsh` (numeric order), then `shaders/final.fsh`; any subset. Example `shaders/final.fsh`:
 
 ```glsl
 #version 120
@@ -56,9 +56,15 @@ void main() {
 
 - Literal quoted includes relative to the source or `/` for `shaders/`. Lazy ZIP reads; includes expand before conditionals. 4 MiB unique source, 16M expanded characters, 32 levels.
 - `colortex0`–`colortex15`, `texcoord` or `texCoord` (top-left origin), approximate `gl_FragCoord.xy`, `texture2D`, `texture2DLod`, `gl_FragColor` or `gl_FragData[n]`. Float `aspectRatio`, `viewWidth`, `viewHeight`, `frameTimeCounter` (engine uptime); int `frameCounter` (active callbacks). Declare each uniform separately.
-- `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups after transparent geometry, with one scratch texture for scene color and up to two per auxiliary target (8 bytes/pixel each). Odd scene-write counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
-- No vertex programs, fragment derivatives/discard, runtime variable MRT layouts, geometry, shadows, properties, custom textures, history or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
+- `pack.gd` rewrites a small text subset to GLSL 450 compute, **not** an AST translator. `effect.gd` builds SPIR-V and pipelines on the render thread, dispatches 8×8 groups before and after transparent geometry, with one scratch texture for scene color and up to two per auxiliary target (8 bytes/pixel each). Odd scene-write counts append a copy dispatch. Godot still applies tonemapping afterward. Use default Forward+ HDR scene format.
+- No vertex programs, fragment derivatives/discard, runtime variable MRT layouts, geometry, shadows, properties, custom textures, history textures or full Iris uniforms. Unsupported files are ignored; unsupported shader features may fail compilation or produce incorrect output. No compatibility claims for commercial or community packs.
 
 Run loader tests from this folder with `godot --headless --script tests.gd` (editor build). GPU rendering requires a graphical Vulkan session.
 
 Contains AI-generated content. Original material: choose [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md).
+
+### Phase validation
+
+Use `with_opaque_depth()` for deferred. Scene color is written back before transparent draws. Auxiliary targets persist across that boundary, not across frames. `depthtex0` refers to the opaque snapshot before transparency and resolved scene depth afterward. Previous projection and view are initialized from the current camera on the first frame. Use one effect per camera. `OUTSIDE SUBSET` lists additional fragment and compute candidates, not necessarily active programs. Successful loading only validates the supported subset.
+
+From a Forward+ project run `godot --script res://iris/gpu_test.gd`. This checks transparent blending between passes and MRT transfer by reading back center and corner pixels. It does not test pack-specific geometry or shadows.
