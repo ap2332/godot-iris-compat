@@ -100,7 +100,7 @@ func read_passes(dimension: int) -> Dictionary:
 			var vertex_pp := preload("preprocess.gd").new()
 			var vertex_text := vertex_pp.run(expand(vsh,[]))
 			if vertex_pp.error != "": return fail(vertex_pp.error)
-			final_vertex = fullscreen_vertex(vertex_text)
+			if "texUV" in vertex_text: final_vertex = fullscreen_vertex(vertex_text)
 		if error == "" and final_input < 0 and files.has(vsh) and linker.input.search(text) and "sunVec" in text:
 			var vertex := expand(vsh,[])
 			if error == "":
@@ -134,6 +134,8 @@ func _scene_inputs() -> String:
 		if id in persistent and id in produced: history.append(id)
 	if raster_terrain:
 		bridge = "terrain"
+		for id in [3,12,13]:
+			if id in clearable and id in needed and id not in terrain_ids: empty_channels.append(id)
 		supplied.irisZ = TERRAIN_DEPTH
 		var code := "/* RENDERTARGETS: " + ",".join(terrain_ids.map(func(i): return str(i))) + " */\n"
 		code += "uniform sampler2D colortex0, depthtex0, irisZ;\n"

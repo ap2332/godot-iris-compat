@@ -2,6 +2,8 @@
 
 [English](README.md) · 繁體中文
 
+[0.17.0 · 地形與陰影串接](BRIDGE.md) · Complementary Reimagined / Unbound
+
 [0.16.0 · 幾何紋理綁定](SAMPLERS.md) · `terrain_draw_probe.gd`
 
 [0.15.0 · 動態幾何渲染目標](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`

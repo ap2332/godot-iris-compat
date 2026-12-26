@@ -9,7 +9,7 @@ var remaining := 64 * 1024 * 1024
 
 func index_properties(source: String) -> void:
 	var key_re := RegEx.new()
-	key_re.compile(r"^(?:texture\.(deferred|composite)\.|customTexture\.)(\w+)(?:\.\d+)?$")
+	key_re.compile(r"^(?:texture\.(deferred|composite|gbuffers|shadow)\.|customTexture\.)(\w+)(?:\.\d+)?$")
 	for line in source.split("\n"):
 		var key := line.get_slice("=",0).strip_edges()
 		var key_match := key_re.search(key)
@@ -29,6 +29,8 @@ func index_properties(source: String) -> void:
 func resolve(archive: ZIPReader, stage: String, name: String, kind: String) -> int:
 	var family := "deferred" if stage.begins_with("deferred") else "composite"
 	var key := ":" + name + ":" + kind
+	if stage in ["shadow","gbuffers"]: family = stage
+	if family == "shadow" and not entries.has(family+key): family = "gbuffers"
 	var value: String = entries.get(family + key,entries.get(key,""))
 	if value.is_empty(): return -99
 	if value in slots: return slots[value]
@@ -107,3 +109,19 @@ static func make_noise(rd: RenderingDevice) -> RID:
 	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
 	return rd.texture_create(fmt, RDTextureView.new(), [pixels])
+
+# Resolve before the ZIP closes; only upload on the render thread.
+func geometry(archive: ZIPReader, family: String, name: String, kind: String) -> Array:
+	var slot := resolve(archive,family,name,kind)
+	if assets.has(slot): return assets[slot]
+	return []
+
+static func upload(rd: RenderingDevice, asset: Array) -> Array:
+	var state := RDSamplerState.new()
+	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	var texture := make_noise(rd) if asset.is_empty() else rd.texture_create(asset[0],RDTextureView.new(),[asset[1]])
+	return [rd.sampler_create(state),texture]

@@ -2,6 +2,8 @@
 
 [English](README.md) · Italiano
 
+[0.17.0 · Terreno e ombre](BRIDGE.md) · Complementary Reimagined / Unbound
+
 [0.16.0 · Texture della geometria](SAMPLERS.md) · `terrain_draw_probe.gd`
 
 [0.15.0 · Destinazioni dinamiche della geometria](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`

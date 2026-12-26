@@ -35,6 +35,7 @@ var transforms: RID
 var program: RefCounted
 var state_buffers := {}
 var material_sampler: RID
+var image_bindings := {}
 var white: RID
 var materials := []
 var owned := []
@@ -117,17 +118,24 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 		var points: PackedVector3Array = transform * arrays[Mesh.ARRAY_VERTEX]
 		var indices = arrays[Mesh.ARRAY_INDEX]
 		if program:
-			var first := vertices.size()/2
+			var stride := 5 if program.extended else 2
+			var first := vertices.size()/stride
 			var count: int = points.size() if indices == null or indices.is_empty() else indices.size()
 			var uv = arrays[Mesh.ARRAY_TEX_UV]
 			var id := float(obj.get_meta("iris_block_id",0))
 			var packed := PackedVector3Array()
-			packed.resize(count*2)
+			packed.resize(count*stride)
+			var mid: Vector2 = obj.get_meta("iris_mid_uv",Vector2(.5,.5))
+			var light: Vector2 = obj.get_meta("iris_light_uv",Vector2(.03125,.96875))
 			for j in count:
 				var idx: int = j if indices == null or indices.is_empty() else indices[j]
 				var st: Vector2 = uv[idx] if uv != null and idx < uv.size() else Vector2.ZERO
-				packed[2*j] = points[idx]
-				packed[2*j+1] = Vector3(st.x,st.y,id)
+				packed[stride*j] = points[idx]
+				packed[stride*j+1] = Vector3(st.x,st.y,id)
+				if program.extended:
+					packed[stride*j+2] = arrays[Mesh.ARRAY_NORMAL][idx] if arrays[Mesh.ARRAY_NORMAL] != null else Vector3.UP
+					packed[stride*j+3] = Vector3(mid.x,mid.y,light.x)
+					packed[stride*j+4] = Vector3(light.y,0,0)
 			vertices.append_array(packed)
 			var tex := mat.albedo_texture if mat else null
 			if tex: materials.append(tex)
@@ -230,6 +238,17 @@ func _draw() -> bool:
 			binding.binding = slot
 			binding.add_id(state_buffers[slot])
 			state_bindings.append(binding)
+		for slot in program.images:
+			if not image_bindings.has(slot):
+				var binding := RDUniform.new()
+				binding.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+				binding.binding = slot
+				for rid in preload("textures.gd").upload(rd,program.images[slot]):
+					if not rid.is_valid(): return false
+					owned.append(rid)
+					binding.add_id(rid)
+				image_bindings[slot] = binding
+			state_bindings.append(image_bindings[slot])
 		if not white.is_valid():
 			var fmt := RDTextureFormat.new()
 			fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM

@@ -2,6 +2,8 @@
 
 [English](README.md) · Русский
 
+[0.17.0 · Ландшафт и тени](BRIDGE.md) · Complementary Reimagined / Unbound
+
 [0.16.0 · Текстуры геометрии](SAMPLERS.md) · `terrain_draw_probe.gd`
 
 [0.15.0 · Динамические цели рендеринга геометрии](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`

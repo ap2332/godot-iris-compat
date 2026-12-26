@@ -39,6 +39,7 @@ var vertices := PackedFloat32Array()
 var rd: RenderingDevice
 var owned := []
 var targets := []
+var images := {}
 var framebuffer: RID
 var pipeline: RID
 var shader: RID
@@ -57,7 +58,9 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 	pack.expanded = 16777216
 	for entry in pack.archive.get_files(): pack.files[entry] = null
 	if pack.files.has("shaders/shaders.properties"):
-		options.parse(pack.archive.read_file("shaders/shaders.properties").get_string_from_utf8(),"world0")
+		var props := pack.archive.read_file("shaders/shaders.properties").get_string_from_utf8()
+		options.parse(props,"world0")
+		pack.resources.index_properties(props)
 	var base := "shaders/world0/gbuffers_"+family
 	if not pack.files.has(base+".vsh") and not pack.files.has(base+".fsh"):
 		base = "shaders/gbuffers_"+family
@@ -81,6 +84,12 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 					return false
 			sources.source_fragment = translate(src,false)
 		if error != "": return false
+	for key in textures:
+		var image := pack.resources.geometry(pack.archive,"gbuffers",key,textures[key][1])
+		if pack.resources.error != "":
+			error = pack.resources.error
+			return false
+		if not image.is_empty(): images[key] = image
 	pack.archive.close()
 	return true
 
@@ -454,7 +463,10 @@ func _init_gpu() -> bool:
 		var slot: int = textures[key][0]
 		var kind: String = textures[key][1]
 		var ids := []
-		if shadow.maps.has(key):
+		if images.has(key) or key == "noisetex":
+			ids = preload("textures.gd").upload(rd,images.get(key,[]))
+			owned.append_array(ids)
+		elif shadow.maps.has(key):
 			var pair: Array = shadow.maps[key]
 			if kind == "sampler2DShadow" and pair.size() == 3: ids = [pair[2],pair[0]]
 			elif kind == "sampler2D": ids = [pair[1],pair[0]]
@@ -464,14 +476,6 @@ func _init_gpu() -> bool:
 					materials[slot] = key if key in values else "albedo"
 					continue
 				"lightmap": ids = [sampler,light]
-				"noisetex":
-					var state := RDSamplerState.new()
-					state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-					state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-					state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-					state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-					ids = [rd.sampler_create(state),preload("textures.gd").make_noise(rd)]
-					owned.append_array(ids)
 		if ids.is_empty():
 			error = "No geometry input for %s %s" % [kind,key]
 			return false
