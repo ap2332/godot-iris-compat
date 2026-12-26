@@ -24,3 +24,5 @@ func _ready():
 0.7.0 · Ручное обновление теней при фиксированном свете: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — Тест теней, частичная поддержка. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — Тени на статическом ландшафте и объектах, частичная поддержка. [capture_terrain](README.md#opaque-geometry)

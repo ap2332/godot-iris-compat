@@ -23,6 +23,19 @@ var history := []
 var active_textures := []
 var needs_normals := false
 var external := {}
+var terrain: RefCounted
+var draw_terrain := false
+var shadow_path := ""
+
+func capture_terrain(scene: Node) -> bool:
+	if shadow_path.is_empty() or terrain or not programs.is_empty(): return false
+	var adapter := preload("terrain.gd").new()
+	if not await adapter.setup(scene,shadow_path,shadow_capture):
+		push_error("Terrain setup: "+adapter.error)
+		return false
+	terrain = adapter
+	return true
+
 var shadow_capture: RefCounted
 
 func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vector3, radius := 64.0, resolution := 1024, shadow_zip := "") -> bool:
@@ -38,6 +51,7 @@ func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vect
 	if not await shadow_capture.capture(scene, light, center, radius, resolution):
 		shadow_capture = null
 		return false
+	shadow_path = shadow_zip
 	external.merge(shadow_capture.maps)
 	return true
 
@@ -95,7 +109,13 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 		if external[name].size() == 3:
 			pack.comparisons[name] = slot - 1
 			bindings[slot - 1] = [external[name][0],external[name][2]]
+	if terrain and path == terrain.path and preview_input < 0 and dimension == 0:
+		pack.raster_terrain = true
 	var passes := pack.load_zip(path, preview_input, dimension)
+	if pack.bridge == "terrain":
+		pack.unhandled.erase("gbuffers_terrain.fsh")
+		pack.unhandled.erase("shadow.fsh")
+		if terrain.entities: pack.unhandled.erase("gbuffers_entities.fsh")
 	if not pack.disabled.is_empty(): print("DISABLED ",path.get_file()," ",pack.disabled)
 	if preview_input < 0 and not pack.unhandled.is_empty():
 		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
@@ -115,6 +135,8 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	var summary := " → ".join(passes.keys())
 	if pack.final_input >= 0:
 		summary = "Preview: final / colortex%d" % pack.final_input
+	if pack.bridge == "terrain":
+		summary = "shadow → gbuffers_terrain → " + ("gbuffers_entities → " if terrain.entities else "") + summary
 	if pack.bridge != "": summary += " / " + pack.bridge
 	if not pack.unhandled.is_empty(): summary += " (partial)"
 	var early := {}
@@ -147,6 +169,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		call_deferred("emit_signal", "loaded", "Use with_opaque_depth() for deferred or depthtex1/2", false)
 		return
 	if need_opaque: available.append(-4)
+	if pack.bridge == "terrain": available.append_array([-6,-7,-8,-9])
 	for ids in pack.inputs.values():
 		if -1 in ids or need_opaque:
 			ordered = {"depth": DEPTH}
@@ -218,6 +241,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		bindings[slot] = [tex,noise_sampler]
 	history = pack.history.duplicate()
 	clear_targets = pack.empty_channels.duplicate() if dry_terrain_only else []
+	draw_terrain = pack.bridge == "terrain"
 	needs_normals = pack.bridge in ["normal-material","normal-reflection"]
 	for rid in active_textures: rd.free_rid(rid)
 	active_textures = fresh
@@ -324,6 +348,10 @@ func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector
 	}
 	if shadow_capture: values.merge(shadow_capture.values,true)
 	values.merge(extra_values,true)
+	if draw_terrain and not terrain.draw(size,camera,values):
+		push_error("Terrain draw failed")
+		enabled = false
+		return
 	previous_view = Projection(camera.affine_inverse())
 	previous_projection = proj
 	previous_position = camera.origin
@@ -351,6 +379,8 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 		var sides := {}
 		if early:
 			textures[-1] = textures[-4]
+			if draw_terrain:
+				for i in 4: textures[-6-i] = terrain.targets[i]
 			if needs_normals:
 				textures[-5] = buffers.get_texture_slice(&"forward_clustered", &"normal_roughness",view,0,1,1)
 		else:
@@ -369,7 +399,7 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					input.add_id(program[6][id][1])
 					input.add_id(program[6][id][0])
 				else:
-					input.add_id(noise_sampler if id == -2 else (nearest if id == -3 else sampler))
+					input.add_id(noise_sampler if id == -2 else (nearest if id in [-3,-9] else sampler))
 					input.add_id(textures[id])
 				uniforms.append(input)
 			for id in program[3]:

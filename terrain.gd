@@ -1,0 +1,278 @@
+extends RefCounted
+## Static opaque mesh snapshot. Camera, shadow transform and uniforms update per frame.
+var entities: RefCounted
+var path := ""
+var error := ""
+var blocks := {}
+var locations := {}
+var sources := RDShaderSource.new()
+var batches := []
+var vertices := PackedFloat32Array()
+var rd: RenderingDevice
+var owned := []
+var targets := []
+var framebuffer: RID
+var pipeline: RID
+var shader: RID
+var uniforms := {}
+var size := Vector2i.ZERO
+var shadow: RefCounted
+signal ready(ok: bool)
+
+func setup(scene: Node, zip: String, capture: RefCounted, entity := false) -> bool:
+	path = zip
+	shadow = capture
+	var family := "entities" if entity else "terrain"
+	var pack := preload("pack.gd").new()
+	if pack.archive.open(zip) != OK: return false
+	pack.remaining = 4194304
+	pack.expanded = 16777216
+	for entry in pack.archive.get_files(): pack.files[entry] = null
+	for ext in ["vsh","fsh"]:
+		var pp := preload("preprocess.gd").new()
+		var src := pp.run(pack.expand("shaders/world0/gbuffers_"+family+"."+ext,[]))
+		error = pack.error + pp.error
+		if error != "": return false
+		if ext == "vsh": sources.source_vertex = translate(src,true)
+		elif pack.targets(src) == [0,6,7]: sources.source_fragment = translate(src,false)
+		else: error = "Expected terrain DRAWBUFFERS:067"
+		if error != "": return false
+	pack.archive.close()
+	var need_entities := false
+	for obj: MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
+		if obj.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: continue
+		if not obj.mesh or not obj.is_visible_in_tree() or not obj.get_meta("iris_terrain",true): continue
+		if obj.has_meta("iris_entity_id"): need_entities = true
+		if entity != obj.has_meta("iris_entity_id"): continue
+		for i in obj.mesh.get_surface_count(): _surface(obj,i)
+	if not entity and need_entities:
+		entities = get_script().new()
+		if not await entities.setup(scene,zip,capture,true):
+			error = "gbuffers_entities: "+entities.error
+			return false
+	if batches.is_empty():
+		error = "No eligible opaque triangle meshes"
+		return false
+	RenderingServer.call_on_render_thread(_upload)
+	return await ready
+
+func translate(src: String, vs: bool) -> String:
+	var re := RegEx.new()
+	re.compile(r"\b(?:float|vec[234])\s+round\s*\(")
+	if re.search(src):
+		re.compile(r"\bround\b")
+		src = re.sub(src,"irisLegacyRound",true)
+	var slot := 1 if vs else 2
+	if not vs:
+		re.compile(r"\buniform\s+int\s+entityId\s*;")
+		src = re.sub(src,"")
+	var block := preload("uniforms.gd").new()
+	src = block.extract(src)
+	error = block.error
+	if error != "": return ""
+	blocks[slot] = block
+	var header := "#version 450\nlayout(std140,set=0,binding=%d) uniform Scene%d {\n%s};\n" % [slot,slot,block.declaration]
+	re.compile(r"\b(flat\s+)?varying\s+(float|vec[234])\s+(\w+)\s*;")
+	for m in re.search_all(src):
+		var k := m.get_string(2)+" "+m.get_string(3)
+		if vs: locations[k] = locations.size()
+		if not locations.has(k):
+			error = "Unlinked: "+k
+			return ""
+		src = src.replace(m.get_string(),"layout(location=%d) %s%s %s;" % [locations[k],m.get_string(1),"out" if vs else "in",k])
+	header += "layout(location=%d) flat %s int entityId;\n" % [locations.size(),"out" if vs else "in"]
+	if vs:
+		re.compile(r"\battribute\s+vec4\s+mc_Entity\s*;")
+		src = re.sub(src,"")
+		re.compile(r"gl_TextureMatrix\s*\[\s*[01]\s*\]")
+		src = re.sub(src,"mat4(1.)",true)
+		re.compile(r"\bvoid\s+main\s*\(")
+		src = re.sub(src,"void terrainMain(")
+		for key in ["NormalMatrix","Normal","Vertex","Color","ModelViewMatrix","MultiTexCoord0","MultiTexCoord1"]:
+			src = src.replace("gl_"+key,"iris"+key)
+		return header + """
+struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color; };
+layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
+layout(push_constant) uniform Start { ivec4 index; } draw;
+vec4 irisVertex, irisColor, irisMultiTexCoord0, irisMultiTexCoord1, mc_Entity;
+vec3 irisNormal;
+#define irisNormalMatrix mat3(gbufferModelView)
+#define irisModelViewMatrix gbufferModelView
+vec4 irisProject(){return gbufferProjection*gbufferModelView*irisVertex;}
+""" + src.replace("ftransform()","irisProject()") + """
+void main(){
+ entityId=draw.index.y;
+ Point p=points[gl_VertexIndex+draw.index.x];
+ irisVertex=vec4(p.posId.xyz-cameraPosition,1.);
+ mc_Entity=vec4(p.posId.w,0.,0.,0.);
+ irisColor=p.color; irisNormal=p.normal.xyz;
+ irisMultiTexCoord0=vec4(p.uvLight.xy,0.,1.);
+ irisMultiTexCoord1=vec4(p.uvLight.zw,0.,1.);
+ terrainMain();
+ gl_Position.y=-gl_Position.y;
+ gl_Position.z=(gl_Position.z+gl_Position.w)*.5;
+}
+"""
+	var samplers := ["gtexture","lightmap","shadowtex1"]
+	for i in 3:
+		re.compile("\\buniform\\s+sampler2D\\s+"+samplers[i]+"\\s*;")
+		src = re.sub(src,"layout(set=0,binding=%d) uniform sampler2D %s;" % [3+i,samplers[i]])
+		header += "layout(location=%d) out vec4 terrain%d;\n" % [i,i]
+		re.compile("gl_FragData\\s*\\[\\s*%d\\s*\\]" % i)
+		src = re.sub(src,"terrain%d" % i,true)
+	return header + "#define texture2D texture\n" + src
+
+func _surface(obj: MeshInstance3D, i: int):
+	if obj.mesh is ArrayMesh and obj.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: return
+	var material := obj.get_active_material(i)
+	var mat := material as BaseMaterial3D
+	if material and (not mat or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED): return
+	var a := obj.mesh.surface_get_arrays(i)
+	if a[Mesh.ARRAY_NORMAL] == null: return
+	var indices = a[Mesh.ARRAY_INDEX]
+	var count: int = indices.size() if indices != null and not indices.is_empty() else a[Mesh.ARRAY_VERTEX].size()
+	var start := vertices.size()/16
+	var tr := obj.global_transform
+	var normal_matrix := tr.basis.inverse().transposed()
+	var tint := mat.albedo_color if mat else Color.WHITE
+	var id := float(obj.get_meta("iris_block_id",0))
+	var light: Vector2 = obj.get_meta("iris_light_uv",Vector2(.03125,.96875))
+	var data := PackedFloat32Array()
+	data.resize(count*16)
+	for j in count:
+		var k: int = indices[j] if indices != null and not indices.is_empty() else j
+		var p: Vector3 = tr * a[Mesh.ARRAY_VERTEX][k]
+		var n: Vector3 = (normal_matrix * a[Mesh.ARRAY_NORMAL][k]).normalized()
+		var uv: Vector2 = a[Mesh.ARRAY_TEX_UV][k] if a[Mesh.ARRAY_TEX_UV] != null else Vector2.ZERO
+		var c := tint
+		if mat and mat.vertex_color_use_as_albedo and a[Mesh.ARRAY_COLOR] != null: c *= a[Mesh.ARRAY_COLOR][k]
+		var b := j*16
+		data[b]=p.x; data[b+1]=p.y; data[b+2]=p.z; data[b+3]=id
+		data[b+4]=n.x; data[b+5]=n.y; data[b+6]=n.z
+		data[b+8]=uv.x; data[b+9]=uv.y; data[b+10]=light.x; data[b+11]=light.y
+		data[b+12]=c.r; data[b+13]=c.g; data[b+14]=c.b; data[b+15]=c.a
+	vertices.append_array(data)
+	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),0,0]).to_byte_array(),count,mat.albedo_texture if mat else null])
+
+func _upload():
+	rd = RenderingServer.get_rendering_device()
+	var ok := _init_gpu()
+	vertices.clear()
+	call_deferred("emit_signal","ready",ok)
+
+func _binding(binding: int, kind: int, ids: Array) -> RDUniform:
+	var u := RDUniform.new()
+	u.binding = binding
+	u.uniform_type = kind
+	for rid in ids: u.add_id(rid)
+	return u
+
+func _init_gpu() -> bool:
+	var spv := rd.shader_compile_spirv_from_source(sources)
+	error = spv.compile_error_vertex + spv.compile_error_fragment
+	if not error.is_empty(): return false
+	shader = rd.shader_create_from_spirv(spv)
+	owned.append(shader)
+	if not shader.is_valid(): return false
+	var data := vertices.to_byte_array()
+	var mesh := rd.storage_buffer_create(data.size(),data)
+	owned.append(mesh)
+	var common: Array[RDUniform] = [_binding(0,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[mesh])]
+	for slot in blocks:
+		var buf := rd.uniform_buffer_create(blocks[slot].bytes.size())
+		owned.append(buf)
+		uniforms[slot] = buf
+		common.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER,[buf]))
+	var fmt := RDTextureFormat.new()
+	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+	var white := rd.texture_create(fmt,RDTextureView.new(),[PackedByteArray([255,255,255,255])])
+	var gradient := Image.create(16,16,false,Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			gradient.set_pixel(x,y,Color(.06,.07,.1)+Color(.7,.8,.9)*(y/15.)+Color(.94,.64,.3)*(x/15.))
+	fmt.width = 16
+	fmt.height = 16
+	var light := rd.texture_create(fmt,RDTextureView.new(),[gradient.get_data()])
+	var sampler := rd.sampler_create(RDSamplerState.new())
+	owned.append_array([white,light,sampler])
+	common.append(_binding(4,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,light]))
+	common.append(_binding(5,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,shadow.maps.shadowtex1[0]]))
+	if RID() in owned: return false
+	for batch in batches:
+		var tex: RID = RenderingServer.texture_get_rd_texture(batch[2].get_rid()) if batch[2] else white
+		var bindings := common.duplicate()
+		bindings.append(_binding(3,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,tex]))
+		var set_id := UniformSetCacheRD.get_cache(shader,0,bindings)
+		if not set_id.is_valid(): return false
+		batch.append(set_id)
+	return true
+
+func _resize(res: Vector2i) -> bool:
+	for rid in targets: rd.free_rid(rid)
+	targets.clear()
+	var fmt := RDTextureFormat.new()
+	fmt.width = res.x
+	fmt.height = res.y
+	for i in 4:
+		fmt.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if i==3 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if i==3 else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
+		var tex := rd.texture_create(fmt,RDTextureView.new())
+		if not tex.is_valid(): return false
+		targets.append(tex)
+	framebuffer = rd.framebuffer_create(targets)
+	if not framebuffer.is_valid(): return false
+	return _pipeline(framebuffer)
+
+func _pipeline(fb: RID) -> bool:
+	if not pipeline.is_valid():
+		var depth := RDPipelineDepthStencilState.new()
+		depth.enable_depth_test = true
+		depth.enable_depth_write = true
+		depth.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS
+		var blend := RDPipelineColorBlendState.new()
+		blend.attachments = [RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new(),RDPipelineColorBlendStateAttachment.new()]
+		pipeline = rd.render_pipeline_create(shader,rd.framebuffer_get_format(fb),RenderingDevice.INVALID_ID,RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,RDPipelineRasterizationState.new(),RDPipelineMultisampleState.new(),depth,blend)
+		if not pipeline.is_valid(): return false
+	return true
+
+func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
+	if size != res:
+		if not _resize(res): return false
+		if entities and not entities._pipeline(framebuffer): return false
+		size = res
+	var values := frame.duplicate()
+	var rot := Transform3D(camera.basis,Vector3.ZERO)
+	values.gbufferModelView = Projection(rot.inverse())
+	values.gbufferModelViewInverse = Projection(rot)
+	values.shadowModelView = Projection(shadow.view * Transform3D(Basis(),camera.origin))
+	values.shadowLightPosition = camera.basis.inverse()*shadow.view.basis.inverse().z*100.
+	values.sunPosition = values.shadowLightPosition
+	values.fogStart = frame.get("fogStart",40.)
+	values.fogEnd = frame.get("fogEnd",160.)
+	_update(values)
+	if entities: entities._update(values)
+	var zero := Color(0,0,0,0)
+	var list := rd.draw_list_begin(framebuffer,RenderingDevice.DRAW_CLEAR_ALL,[zero,zero,zero],1.)
+	_issue(list)
+	if entities: entities._issue(list)
+	rd.draw_list_end()
+	return true
+
+func _update(values: Dictionary):
+	for slot in blocks:
+		var bytes: PackedByteArray = blocks[slot].encode(values)
+		rd.buffer_update(uniforms[slot],0,bytes.size(),bytes)
+
+func _issue(list: int):
+	rd.draw_list_bind_render_pipeline(list,pipeline)
+	for batch in batches:
+		rd.draw_list_bind_uniform_set(list,batch[3],0)
+		rd.draw_list_set_push_constant(list,batch[0],16)
+		rd.draw_list_draw(list,false,1,batch[1])
+
+func _notification(what: int):
+	if what == NOTIFICATION_PREDELETE and rd:
+		for rid in targets: rd.free_rid(rid)
+		for rid in owned:
+			if rid.is_valid(): rd.free_rid(rid)

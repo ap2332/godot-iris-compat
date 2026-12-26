@@ -24,3 +24,5 @@ Contient du contenu généré par IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE
 0.7.0 · Actualisation manuelle des ombres à lumière fixe: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — Test des ombres, prise en charge partielle. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — Terrain et entités statiques avec ombres, prise en charge partielle. [capture_terrain](README.md#opaque-geometry)

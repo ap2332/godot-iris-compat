@@ -24,3 +24,5 @@ Include contenuti generati dall’IA. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE
 0.7.0 · Aggiornamento manuale delle ombre con luce fissa: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — Test delle ombre, supporto parziale. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — Terreno ed entità statiche con ombre, supporto parziale. [capture_terrain](README.md#opaque-geometry)

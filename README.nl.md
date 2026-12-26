@@ -24,3 +24,5 @@ Bevat door AI gegenereerde inhoud. [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0b
 0.7.0 · Handmatige schaduwverversing bij vast licht: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — Schaduwtest, gedeeltelijke ondersteuning. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — Statisch terrein en objecten met schaduw, gedeeltelijke ondersteuning. [capture_terrain](README.md#opaque-geometry)

@@ -28,3 +28,5 @@ func _ready():
 0.7.0 · 固定光源下可手動刷新移動網格陰影: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — 原包陰影測試，非完整相容. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — 地形與實體接收原包陰影，僅靜態網格，非完整相容. [capture_terrain](README.md#opaque-geometry)

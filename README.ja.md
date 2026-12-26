@@ -24,3 +24,5 @@ AI 生成コンテンツを含みます。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LI
 0.7.0 · 固定光源で影を手動更新: `await fx.refresh_shadows(self)` (MeshInstance3D / MultiMeshInstance3D).
 
 0.8.0 · Miniature 2.19 — 影のテスト、部分対応. [shadow.vsh + shadow.fsh](README.md#zip-shadow-pairs)
+
+0.9.0 · Miniature 2.19 — 静的な地形とエンティティの影、部分対応. [capture_terrain](README.md#opaque-geometry)
