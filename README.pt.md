@@ -2,6 +2,8 @@
 
 [English](README.md) · Português
 
+[0.16.0 · Texturas de geometria](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · Alvos de geometria dinâmicos](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · Iluminação estática](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

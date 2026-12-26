@@ -2,6 +2,8 @@
 
 [English](README.md) · Русский
 
+[0.16.0 · Текстуры геометрии](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · Динамические цели рендеринга геометрии](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · Статическое освещение](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

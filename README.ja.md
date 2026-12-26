@@ -2,6 +2,8 @@
 
 [English](README.md) · 日本語
 
+[0.16.0 · ジオメトリ用テクスチャ](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · 動的なジオメトリ描画先](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · 静的な光の伝播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

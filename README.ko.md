@@ -2,6 +2,8 @@
 
 [English](README.md) · 한국어
 
+[0.16.0 · 지오메트리 텍스처](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · 동적 지오메트리 렌더 타깃](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · 정적 조명](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

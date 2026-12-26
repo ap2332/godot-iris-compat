@@ -94,3 +94,16 @@ func resolve(archive: ZIPReader, stage: String, name: String, kind: String) -> i
 	slots[value] = slot
 	assets[slot] = [fmt,data]
 	return slot
+
+static func make_noise(rd: RenderingDevice) -> RID:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 13579
+	var pixels := PackedByteArray()
+	pixels.resize(128 * 128 * 4)
+	for i in 16384: pixels.encode_u32(i * 4, rng.randi())
+	var fmt := RDTextureFormat.new()
+	fmt.width = 128
+	fmt.height = 128
+	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+	return rd.texture_create(fmt, RDTextureView.new(), [pixels])

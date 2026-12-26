@@ -2,6 +2,8 @@
 
 [English](README.md) · 繁體中文
 
+[0.16.0 · 幾何紋理綁定](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · 動態幾何渲染目標](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · 靜態光照傳播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

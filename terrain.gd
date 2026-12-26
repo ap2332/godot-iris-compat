@@ -29,6 +29,8 @@ var path := ""
 var error := ""
 var blocks := {}
 var locations := {}
+var fog_coord := false
+var mid4 := false
 var next_location := 0
 var sources := RDShaderSource.new()
 var batches := []
@@ -121,6 +123,38 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 	RenderingServer.call_on_render_thread(_upload)
 	return await ready
 
+# A program pair shares descriptor slots. Reserve 0..6 for scene data.
+const LEGACY_TEXTURES := "#define texture2D texture\n#define texture2DGradARB textureGrad\n#define texture2DLod textureLod\n#define shadow2D(s,p) vec4(texture(s,p))\n#define shadow2DLod(s,p,l) vec4(textureLod(s,p,l))\n"
+var textures := {}
+
+func _samplers(src: String) -> String:
+	var re := RegEx.new()
+	re.compile(r"\buniform\s+([iu]?sampler\w+)\s+(\w+(?:\s*,\s*\w+)*)\s*;")
+	# Skip declaration-only inputs, never substitute dummy render targets.
+	var body := re.sub(src,"",true)
+	var token := RegEx.new()
+	var out := ""
+	var cursor := 0
+	for m in re.search_all(src):
+		out += src.substr(cursor,m.get_start()-cursor)
+		cursor = m.get_end()
+		var kind := m.get_string(1)
+		for part in m.get_string(2).split(","):
+			var key := part.strip_edges()
+			token.compile("\\b"+key+"\\b"+("(?!\\s*\\()" if key == "texture" else ""))
+			if not token.search(body): continue
+			if not textures.has(key): textures[key] = [7+textures.size(),kind]
+			if textures[key][1] != kind:
+				error = "Conflicting geometry sampler types: "+key
+				return ""
+			out += "layout(set=0,binding=%d) uniform %s %s;\n" % [textures[key][0],kind,key]
+	out += src.substr(cursor)
+	if textures.has("texture"):
+		re.compile(r"\btexture\b(?!\s*\()")
+		out = re.sub(out,"irisAlbedoSampler",true)
+	re.compile(r"\bsampler\b")
+	return re.sub(out,"irisSamplerParam",true)
+
 func translate(src: String, vs: bool) -> String:
 	var re := RegEx.new()
 	re.compile(r"\b(?:float|vec[234])\s+round\s*\(")
@@ -139,7 +173,13 @@ func translate(src: String, vs: bool) -> String:
 		re.compile(r"\b(?:attribute|in)\s+(?:vec[234])\s+(at_tangent|mc_midTexCoord|at_midBlock|mc_Entity)\s*;")
 		for m in re.search_all(src):
 			if m.get_string(1) != "mc_Entity": stride = 24
+			if m.get_string(1) == "at_midBlock": mid4 = "vec4" in m.get_string()
 		src = re.sub(src,"",true)
+		re.compile(r"\battribute\s+int\s+blockEntityId\s*;")
+		if re.search(src):
+			src = re.sub(src,"")
+			re.compile(r"\bblockEntityId\b")
+			src = re.sub(src,"irisDrawEntity",true)
 		var required := {"gbufferProjection":"mat4","gbufferModelView":"mat4","cameraPosition":"vec3"}
 		if family == "skybasic": required.skyColor = "vec3"
 		for name in required:
@@ -147,9 +187,8 @@ func translate(src: String, vs: bool) -> String:
 			if not re.search(src): src = "uniform %s %s;\n" % [required[name],name]+src
 	if not vs and family == "skybasic":
 		src = src.replace("gl_FragCoord","vec4(gl_FragCoord.x,viewHeight-gl_FragCoord.y,gl_FragCoord.zw)")
-	if vs:
-		re.compile(r"\buniform\s+sampler2D\s+lightmap\s*;")
-		src = re.sub(src,"layout(set=0,binding=4) uniform sampler2D lightmap;")
+	src = _samplers(src)
+	if error != "": return ""
 	var block := preload("uniforms.gd").new()
 	src = block.extract(src)
 	error = block.error
@@ -182,14 +221,20 @@ func translate(src: String, vs: bool) -> String:
 			linked += "layout(location=%d) %s %s %s;\n" % [locations[key],qualifier,direction,field]
 	src = linked + src.substr(cursor)
 	header += "layout(location=%d) flat %s int irisDrawEntity;\n" % [next_location,direction]
+	if vs: fog_coord = "gl_FogFragCoord" in src
+	if fog_coord:
+		header += "layout(location=%d) %s float irisFogCoord;\n" % [next_location+1,direction]
+		src = src.replace("gl_FogFragCoord","irisFogCoord")
 	if vs:
+		if mid4: header += "#define IRIS_MID4\n"
 		re.compile(r"gl_TextureMatrix\s*\[\s*[01]\s*\]")
 		src = re.sub(src,"mat4(1.)",true)
 		re.compile(r"\bvoid\s+main\s*\(")
 		src = re.sub(src,"void terrainMain(")
+		src = src.replace("gl_ModelViewProjectionMatrix","(gbufferProjection*gbufferModelView)")
 		for key in ["ProjectionMatrix","NormalMatrix","Normal","Vertex","Color","ModelViewMatrix","MultiTexCoord0","MultiTexCoord1"]:
 			src = src.replace("gl_"+key,"iris"+key)
-		header += "#define texture2D texture\n"
+		header += LEGACY_TEXTURES
 		if family == "skybasic": header += "#define SKY_SCREEN\n"
 		if stride == 24: header += "#define IRIS_EXTENDED_VERTEX\n"
 		return header + """
@@ -200,7 +245,11 @@ struct Point { vec4 posId; vec4 normal; vec4 uvLight; vec4 color;
 };
 #ifdef IRIS_EXTENDED_VERTEX
 vec4 at_tangent, mc_midTexCoord;
+#ifdef IRIS_MID4
+vec4 at_midBlock;
+#else
 vec3 at_midBlock;
+#endif
 #endif
 layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
 struct Instance { mat4 model; vec4 tint; };
@@ -231,7 +280,10 @@ void main(){
 #ifdef IRIS_EXTENDED_VERTEX
  at_tangent=vec4(normalize(mat3(body.model)*p.tangent.xyz),p.tangent.w*sign(determinant(mat3(body.model))));
  mc_midTexCoord=vec4(p.atlas.xy,0.,1.);
- at_midBlock=mat3(body.model)*vec3(p.atlas.zw,p.normal.w)*64.;
+ #ifdef IRIS_MID4
+ at_midBlock.w=float(draw.index.w)/15.;
+ #endif
+ at_midBlock.xyz=mat3(body.model)*vec3(p.atlas.zw,p.normal.w)*64.;
 #endif
  irisMultiTexCoord0=vec4(p.uvLight.xy,0.,1.);
  irisMultiTexCoord1=vec4(p.uvLight.zw,0.,1.);
@@ -244,10 +296,17 @@ void main(){
  gl_Position.z=(gl_Position.z+gl_Position.w)*.5;
 }
 """
-	var samplers := ["gtexture","lightmap","shadowtex1"]
-	for i in 3:
-		re.compile("\\buniform\\s+sampler2D\\s+"+samplers[i]+"\\s*;")
-		src = re.sub(src,"layout(set=0,binding=%d) uniform sampler2D %s;" % [3+i,samplers[i]])
+	# Modern explicit outputs already declare their storage. Route their names
+	# through the same physical attachments as legacy gl_FragData indices.
+	re.compile(r"layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\s+vec4\s+(\w+)\s*;")
+	var outputs := {}
+	for m in re.search_all(src):
+		var index := m.get_string(1).to_int()
+		if index >= writes.size() or outputs.has(index):
+			error = "Duplicate or unmapped fragment output %d" % index
+			return ""
+		outputs[index] = m.get_string(2)
+	src = re.sub(src,"",true)
 	# RD requires a complete output mask. Unused locations have all writes
 	# disabled by _pipeline, preserving the earlier layer's pixels.
 	for i in layout_ids.size():
@@ -255,10 +314,10 @@ void main(){
 			header += "layout(location=%d) out vec4 irisMasked%d;\n" % [i,i]
 	if writes.size() == 1: src = src.replace("gl_FragColor","gl_FragData[0]")
 	for i in writes.size():
-		header += "layout(location=%d) out vec4 terrain%d;\n" % [layout_ids.find(writes[i]),i]
+		header += "layout(location=%d) out vec4 %s;\n" % [layout_ids.find(writes[i]),outputs.get(i,"terrain%d" % i)]
 		re.compile("gl_FragData\\s*\\[\\s*%d\\s*\\]" % i)
 		src = re.sub(src,"terrain%d" % i,true)
-	return header + "#define texture2D texture\n" + src
+	return header + LEGACY_TEXTURES + src
 
 func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	if mesh is ArrayMesh and mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: return
@@ -305,7 +364,10 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	if use_uv2 and obj.get_meta("iris_dynamic_light",false):
 		relight[[obj.get_instance_id(),i]] = [start*stride*4,data,indices,a[Mesh.ARRAY_VERTEX].size()]
 	vertices.append_array(data)
-	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,0]).to_byte_array(),count,mat.albedo_texture if mat else null,groups.size()])
+	var maps := {"albedo":mat.albedo_texture if mat else null,
+		"normals":obj.get_meta("iris_normals") if obj.has_meta("iris_normals") else (mat.normal_texture if mat else null),
+		"specular":obj.get_meta("iris_specular") if obj.has_meta("iris_specular") else null}
+	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,clampi(int(obj.get_meta("iris_emission",0)),0,15)]).to_byte_array(),count,maps,groups.size()])
 
 func snapshot() -> Array:
 	return instances_data.delta()
@@ -379,13 +441,55 @@ func _init_gpu() -> bool:
 	light = rd.texture_create(fmt,RDTextureView.new(),[gradient.get_data()])
 	var sampler := rd.sampler_create(RDSamplerState.new())
 	owned.append_array([white,light,sampler])
-	common.append(_binding(4,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,light]))
-	common.append(_binding(5,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,shadow.maps.shadowtex1[0]]))
+	var defaults := {"albedo":white}
+	var values := {"normals":[128,128,255,255],"specular":[0,0,0,0]}
+	fmt.width = 1
+	fmt.height = 1
+	for key in values:
+		if textures.has(key):
+			defaults[key] = rd.texture_create(fmt,RDTextureView.new(),[PackedByteArray(values[key])])
+			owned.append(defaults[key])
+	var materials := {}
+	for key in textures:
+		var slot: int = textures[key][0]
+		var kind: String = textures[key][1]
+		var ids := []
+		if shadow.maps.has(key):
+			var pair: Array = shadow.maps[key]
+			if kind == "sampler2DShadow" and pair.size() == 3: ids = [pair[2],pair[0]]
+			elif kind == "sampler2D": ids = [pair[1],pair[0]]
+		elif kind == "sampler2D":
+			match key:
+				"texture","gtexture","tex","gcolor","normals","specular":
+					materials[slot] = key if key in values else "albedo"
+					continue
+				"lightmap": ids = [sampler,light]
+				"noisetex":
+					var state := RDSamplerState.new()
+					state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+					state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+					state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+					state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+					ids = [rd.sampler_create(state),preload("textures.gd").make_noise(rd)]
+					owned.append_array(ids)
+		if ids.is_empty():
+			error = "No geometry input for %s %s" % [kind,key]
+			return false
+		common.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,ids))
 	if RID() in owned: return false
 	for batch in batches:
-		var tex: RID = RenderingServer.texture_get_rd_texture(batch[2].get_rid()) if batch[2] else white
 		var bindings := common.duplicate()
-		bindings.append(_binding(3,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,tex]))
+		for slot in materials:
+			var key: String = materials[slot]
+			var source = batch[2][key]
+			var tex: RID = defaults[key]
+			if source != null:
+				if not source is Texture2D:
+					error = "Expected Texture2D for "+key
+					return false
+				tex = RenderingServer.texture_get_rd_texture(source.get_rid())
+				if not tex.is_valid(): return false
+			bindings.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,tex]))
 		var set_id := UniformSetCacheRD.get_cache(shader,0,bindings)
 		if not set_id.is_valid(): return false
 		batch.append(set_id)
@@ -399,7 +503,7 @@ func _resize(res: Vector2i) -> bool:
 	fmt.height = res.y
 	for i in layout_ids.size()+1:
 		fmt.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if i==layout_ids.size() else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
-		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if i==layout_ids.size() else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
+		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if i==layout_ids.size() else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
 		var tex := rd.texture_create(fmt,RDTextureView.new())
 		if not tex.is_valid(): return false
 		targets.append(tex)
@@ -454,6 +558,8 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 		size = res
 	var values := frame.duplicate()
 	var rot := Transform3D(camera.basis,Vector3.ZERO)
+	values.viewSize = Vector2(res)
+	values.pixelSize = Vector2.ONE/Vector2(res)
 	values.gbufferModelView = Projection(rot.inverse())
 	values.gbufferModelViewInverse = Projection(rot)
 	values.shadowModelView = Projection(shadow.view * Transform3D(Basis(),camera.origin))

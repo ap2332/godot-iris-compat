@@ -252,7 +252,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 		noise_sampler = rd.sampler_create(state)
 	for ids in pack.inputs.values():
-		if -2 in ids and not noise.is_valid(): noise = _make_noise()
+		if -2 in ids and not noise.is_valid(): noise = preload("textures.gd").make_noise(rd)
 	var fresh := []
 	for slot in pack.resources.assets:
 		var asset: Array = pack.resources.assets[slot]
@@ -278,19 +278,6 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	programs = next
 	opaque_program = next_opaque
 	call_deferred("emit_signal", "loaded", summary, true)
-
-func _make_noise() -> RID:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 13579
-	var pixels := PackedByteArray()
-	pixels.resize(128 * 128 * 4)
-	for i in 16384: pixels.encode_u32(i * 4, rng.randi())
-	var fmt := RDTextureFormat.new()
-	fmt.width = 128
-	fmt.height = 128
-	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
-	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
-	return rd.texture_create(fmt, RDTextureView.new(), [pixels])
 
 func _release(items: Array) -> void:
 	for program in items:

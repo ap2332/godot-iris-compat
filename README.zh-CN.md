@@ -2,6 +2,8 @@
 
 [English](README.md) · 简体中文
 
+[0.16.0 · 几何纹理绑定](SAMPLERS.md) · `terrain_draw_probe.gd`
+
 [0.15.0 · 动态几何渲染目标](MRT.md) · `mrt_test.gd` / `terrain_probe.gd`
 
 [0.14.0 · 静态光照传播](LIGHT.md) · `iris_light_uv2` / `update_emitters` / `blend.*`

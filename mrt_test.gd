@@ -11,6 +11,11 @@ func add(name: String, text: String):
 	writer.write_file(text.to_utf8_buffer())
 	writer.close_file()
 
+func solid(color: Color) -> Texture2D:
+	var img := Image.create(2,2,false,Image.FORMAT_RGBA8)
+	img.fill(color)
+	return ImageTexture.create_from_image(img)
+
 func start():
 	var world := WorldEnvironment.new()
 	world.environment = Environment.new()
@@ -26,6 +31,11 @@ func start():
 		var obj := MeshInstance3D.new()
 		obj.mesh = QuadMesh.new()
 		obj.position.x = side
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = solid(Color.RED)
+		obj.material_override = mat
+		obj.set_meta("iris_normals",solid(Color.GREEN))
+		obj.set_meta("iris_specular",solid(Color.BLUE))
 		obj.set_meta("iris_mid_uv",Vector2(.25,.75))
 		if side > 0: obj.set_meta("iris_entity_id",1)
 		root.add_child(obj)
@@ -34,6 +44,7 @@ func start():
 		return
 	for label in ["terrain","entities"]:
 		add("gbuffers_"+label+".vsh","""
+uniform sampler2D noisetex;
 attribute vec4 at_tangent;
 attribute vec4 mc_midTexCoord;
 attribute vec3 at_midBlock;
@@ -44,9 +55,14 @@ void main(){
  centerUV=mc_midTexCoord.xy;
  centerOffset=at_midBlock.xy/64.+gl_Vertex.xy;
  gl_Position=ftransform();
+ if(textureSize(noisetex,0).x!=128) gl_Position.w=0.;
 }
 """)
 	add("gbuffers_terrain.fsh","""
+uniform sampler2D texture, normals, specular, noisetex, unusedInput;
+uniform sampler2DShadow shadowtex0;
+layout(location=0) out vec4 resultA;
+layout(location=1) out vec4 resultB;
 #define AUX 1
 #if defined(AUX) && AUX
 /* RENDERTARGETS: 12,0 */
@@ -57,7 +73,10 @@ varying vec2 centerOffset, centerUV;
 varying mat3 frame;
 void main(){
  if(abs(determinant(frame)-1.)>.01 || length(centerUV-vec2(.25,.75))>.001 || abs(abs(centerOffset.x)-1.)>.001) discard;
- gl_FragData[0]=vec4(1.);gl_FragData[1]=vec4(0.);}
+  if(textureSize(noisetex,0).x!=128 || textureSize(shadowtex0,0).x!=64) discard;
+ vec2 uv=vec2(.5);
+ resultA=vec4(texture2D(texture,uv).r*texture(normals,uv).g*texture(specular,uv).b);
+ resultB=vec4(0.);}
 """)
 	add("gbuffers_entities.fsh","""
 /* RENDERTARGETS: 0,12 */
