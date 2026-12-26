@@ -20,3 +20,5 @@ func _ready():
 ```
 
 包含 AI 生成內容。 [MIT-0](LICENSE-mit-0.md) / [0BSD](LICENSE-0bsd.md) / [CC0-1.0](LICENSE-cc0.md)
+
+0.5.0：在載入 ZIP 前可用 `await fx.capture_static_shadows(self, light, Vector3.ZERO, 80.0, 2048)` 擷取一次靜態網格的雙層正交陰影。採自訂材質色和法線編碼，不執行光影包本身的陰影程式，也不追蹤移動物件。

@@ -17,6 +17,17 @@ var previous_view := Projection()
 var previous_projection := Projection()
 var opaque_program := []
 var external := {}
+var shadow_capture: RefCounted
+
+func capture_static_shadows(scene: Node, light: DirectionalLight3D, center: Vector3, radius := 64.0, resolution := 1024) -> bool:
+	if shadow_capture != null: return false
+	shadow_capture = preload("shadow.gd").new()
+	if not await shadow_capture.capture(scene, light, center, radius, resolution):
+		shadow_capture = null
+		return false
+	external.merge(shadow_capture.maps)
+	return true
+
 var extra_values := {}
 
 ## Register before loading. Texture and sampler RIDs are borrowed, not owned.
@@ -63,6 +74,9 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 		var slot := -100 - bindings.size()
 		pack.supplied[name] = slot
 		bindings[slot] = external[name]
+		if external[name].size() == 3:
+			pack.comparisons[name] = slot - 1
+			bindings[slot - 1] = [external[name][0],external[name][2]]
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if preview_input < 0 and not pack.unhandled.is_empty():
 		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
@@ -262,6 +276,7 @@ func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector
 		"gbufferProjection": proj, "gbufferProjectionInverse": proj.inverse(),
 		"gbufferModelView": Projection(camera.affine_inverse()), "gbufferModelViewInverse": Projection(camera)
 	}
+	if shadow_capture: values.merge(shadow_capture.values,true)
 	values.merge(extra_values,true)
 	previous_view = Projection(camera.affine_inverse())
 	previous_projection = proj

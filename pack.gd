@@ -7,6 +7,7 @@ var remaining := 0
 var expanded := 0
 var directory := ""
 var supplied := {}
+var comparisons := {}
 var blocks := {}
 var inputs := {}
 var outputs := {}
@@ -150,6 +151,7 @@ func translate(text: String, stage := "copy") -> String:
 		var id: int = aliases.get(name, -99)
 		if name.begins_with("colortex") and name.substr(8).is_valid_int(): id = name.substr(8).to_int()
 		if name in supplied: id = supplied[name]
+		if m.get_string(1) == "sampler2DShadow" and comparisons.has(name): id = comparisons[name]
 		if id == -99 or id > 15:
 			error = "Unsupported sampler: " + name
 			return ""
