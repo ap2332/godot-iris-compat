@@ -41,6 +41,13 @@ var vertices := PackedFloat32Array()
 var rd: RenderingDevice
 var owned := []
 var targets := []
+var opaque_depth := RID()
+var depth_slot := -1
+var depth_sampler := RID()
+var pending_sets := []
+var scene_slots := {}
+var late := false
+var late_camera := Transform3D.IDENTITY
 var images := {}
 var framebuffer: RID
 var pipeline: RID
@@ -51,7 +58,7 @@ var shadow: RefCounted
 signal ready(ok: bool)
 
 # Use a fresh adapter for each program pair, even for compile-only diagnostics.
-func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
+func read_pair(zip: String, kind := "terrain", shared := [], plan_only := false) -> bool:
 	path = zip
 	family = kind
 	var pack := preload("pack.gd").new()
@@ -70,6 +77,7 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 	if not pack.files.has(base+".vsh") and not pack.files.has(base+".fsh"):
 		base = "shaders/gbuffers_"+family
 	for ext in ["vsh","fsh"]:
+		if plan_only and ext == "vsh": continue
 		var pp := preload("preprocess.gd").new()
 		var src := pp.run(pack.expand(base+"."+ext,[]))
 		error = pack.error + pp.error
@@ -79,6 +87,12 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 			writes = pack.targets(src)
 			error = pack.error
 			if error != "": return false
+			if plan_only:
+				pack.archive.close()
+				for id in writes:
+					if id not in shared: shared.append(id)
+				if shared.size() > 8: error = "Combined geometry layout exceeds eight attachments"
+				return error.is_empty()
 			layout_ids = writes.duplicate() if shared.is_empty() else shared
 			if layout_ids.is_empty() or layout_ids.size() > 8:
 				error = "Expected one to eight terrain attachments"
@@ -100,7 +114,8 @@ func read_pair(zip: String, kind := "terrain", shared := []) -> bool:
 
 func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", shared := []) -> bool:
 	shadow = capture
-	if not read_pair(zip,kind,shared): return false
+	family = kind
+	var eligible := []
 	var needed := {}
 	var nodes := scene.find_children("*","GeometryInstance3D",true,false)
 	nodes.sort_custom(func(a,b): return Stream.frozen(a) and not Stream.frozen(b))
@@ -115,6 +130,23 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 		var label := classify(obj)
 		needed[label] = true
 		if family != label: continue
+		eligible.append([obj,mesh,mm])
+	# Plan the exact active union before translating any fragment outputs.
+	if kind == "terrain" and not needed.is_empty() and needed.size() > 1:
+		shared = []
+		for label in ["terrain","entities","skybasic"] + AFTER_ENTITIES:
+			if not needed.has(label): continue
+			var plan: RefCounted = get_script().new()
+			plan.settings = settings
+			plan.overrides = overrides
+			if not plan.read_pair(zip,label,shared,true):
+				error = "gbuffers_"+label+": "+plan.error
+				return false
+	if not read_pair(zip,kind,shared): return false
+	for entry in eligible:
+		var obj: GeometryInstance3D = entry[0]
+		var mesh: Mesh = entry[1]
+		var mm: MultiMesh = entry[2]
 		var first := batches.size()
 		for i in mesh.get_surface_count(): _surface(obj,mesh,i)
 		if batches.size() > first:
@@ -132,6 +164,7 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 				return false
 			if label == "entities": entities = child
 			layers[label] = child
+			if not child.scene_slots.is_empty(): late = true
 	if batches.is_empty():
 		error = "No eligible opaque triangle meshes"
 		return false
@@ -203,7 +236,7 @@ func translate(src: String, vs: bool) -> String:
 			if not re.search(src): src = "uniform %s %s;\n" % [required[name],name]+src
 	if not vs and family == "skybasic":
 		src = src.replace("gl_FragCoord","vec4(gl_FragCoord.x,viewHeight-gl_FragCoord.y,gl_FragCoord.zw)")
-	src = _samplers(src)
+	src = _samplers(preload("pack.gd").legacy_fog(src))
 	if error != "": return ""
 	var block := preload("uniforms.gd").new()
 	src = block.extract(src)
@@ -483,6 +516,17 @@ func _init_gpu() -> bool:
 					materials[slot] = key if key in values else "albedo"
 					continue
 				"lightmap": ids = [sampler,light]
+				"depthtex1":
+					if family in SORTED:
+						depth_slot = slot
+						depth_sampler = sampler
+						continue
+		if ids.is_empty() and family in SORTED and kind == "sampler2D":
+			var id: int = {"gaux1":4,"gaux2":5,"gaux3":6,"gaux4":7}.get(key,-1)
+			if key.begins_with("colortex") and key.substr(8).is_valid_int(): id = key.substr(8).to_int()
+			if id >= 0 and id < 16:
+				scene_slots[slot] = id
+				continue
 		if ids.is_empty():
 			error = "No geometry input for %s %s" % [kind,key]
 			return false
@@ -501,14 +545,32 @@ func _init_gpu() -> bool:
 				tex = RenderingServer.texture_get_rd_texture(source.get_rid())
 				if not tex.is_valid(): return false
 			bindings.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[sampler,tex]))
+		if depth_slot >= 0 or not scene_slots.is_empty():
+			pending_sets.append(bindings)
+			batch.append(RID())
+			continue
 		var set_id := UniformSetCacheRD.get_cache(shader,0,bindings)
 		if not set_id.is_valid(): return false
 		batch.append(set_id)
 	return true
 
+func _bind_scene(depth: RID, scene := {}, linear := RID()) -> bool:
+	for i in pending_sets.size():
+		var bindings: Array[RDUniform] = pending_sets[i].duplicate()
+		if depth_slot >= 0: bindings.append(_binding(depth_slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[depth_sampler,depth]))
+		for slot in scene_slots:
+			bindings.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[linear,scene[scene_slots[slot]]]))
+		var id := UniformSetCacheRD.get_cache(shader,0,bindings)
+		if not id.is_valid(): return false
+		batches[i][4] = id
+	return true
+
 func _resize(res: Vector2i) -> bool:
 	for rid in targets: rd.free_rid(rid)
 	targets.clear()
+	if opaque_depth.is_valid():
+		rd.free_rid(opaque_depth)
+		opaque_depth = RID()
 	var fmt := RDTextureFormat.new()
 	fmt.width = res.x
 	fmt.height = res.y
@@ -518,6 +580,13 @@ func _resize(res: Vector2i) -> bool:
 		var tex := rd.texture_create(fmt,RDTextureView.new())
 		if not tex.is_valid(): return false
 		targets.append(tex)
+	# The last format is D32, already in GL depth order (near=0).
+	for layer in layers.values():
+		if layer.depth_slot < 0: continue
+		if not opaque_depth.is_valid():
+			fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT | RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+			opaque_depth = rd.texture_create(fmt,RDTextureView.new())
+		if not opaque_depth.is_valid() or (not late and not layer._bind_scene(opaque_depth)): return false
 	framebuffer = rd.framebuffer_create(targets)
 	if not framebuffer.is_valid(): return false
 	return _pipeline(framebuffer)
@@ -565,6 +634,7 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	if size != res:
 		if not _resize(res): return false
 		for layer in layers.values():
+			if late and layer.family in SORTED: continue
 			if not layer._pipeline(framebuffer): return false
 		size = res
 	var values := frame.duplicate()
@@ -591,11 +661,39 @@ func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
 	_issue(list)
 	if entities: entities._issue(list)
 	for label in AFTER_ENTITIES:
+		if label == SORTED[0] and (opaque_depth.is_valid() or late):
+			rd.draw_list_end()
+			if opaque_depth.is_valid() and rd.texture_copy(targets.back(),opaque_depth,Vector3.ZERO,Vector3.ZERO,Vector3(res.x,res.y,1),0,0,0,0) != OK: return false
+			if late:
+				late_camera = camera
+				return true
+			list = rd.draw_list_begin(framebuffer,RenderingDevice.DRAW_DEFAULT_ALL)
 		if layers.has(label): layers[label]._issue(list,camera)
 	rd.draw_list_end()
 	return true
 
+# Bind the latest deferred ping-pong sides. Masked slots use separate
+# attachments so a sampled image is never attached to the same draw.
+func draw_late(scene: Dictionary, linear: RID) -> bool:
+	for label in SORTED:
+		if not layers.has(label): continue
+		var layer: RefCounted = layers[label]
+		var attachments: Array[RID] = []
+		for i in layout_ids.size():
+			var id: int = layout_ids[i]
+			attachments.append(scene[id] if id in layer.writes else targets[i])
+		attachments.append(targets.back())
+		var fb := FramebufferCacheRD.get_cache_multipass(attachments,[],1)
+		if not fb.is_valid() or not layer._pipeline(fb) or not layer._bind_scene(opaque_depth,scene,linear): return false
+		var list := rd.draw_list_begin(fb)
+		layer._issue(list,late_camera)
+		rd.draw_list_end()
+	return true
+
 func _update(values: Dictionary):
+	values.irisFog_start = values.fogStart
+	values.irisFog_end = values.fogEnd
+	values.irisFog_scale = 1.0/maxf(values.fogEnd-values.fogStart,.0001)
 	for slot in blocks:
 		var bytes: PackedByteArray = blocks[slot].encode(values)
 		rd.buffer_update(uniforms[slot],0,bytes.size(),bytes)
@@ -638,6 +736,7 @@ func _issue(list: int, camera := Transform3D.IDENTITY):
 
 func _notification(what: int):
 	if what == NOTIFICATION_PREDELETE and rd:
+		if opaque_depth.is_valid(): rd.free_rid(opaque_depth)
 		for rid in targets: rd.free_rid(rid)
 		for rid in owned:
 			if rid.is_valid(): rd.free_rid(rid)

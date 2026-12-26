@@ -39,6 +39,13 @@ func start():
 		obj.set_meta("iris_mid_uv",Vector2(.25,.75))
 		if side > 0: obj.set_meta("iris_entity_id",1)
 		root.add_child(obj)
+	var water := MeshInstance3D.new()
+	water.mesh = QuadMesh.new()
+	water.layers = 2
+	camera.set_cull_mask_value(2,false)
+	water.position = Vector3(1,0,.5)
+	water.set_meta("iris_program","water")
+	root.add_child(water)
 	if not await fx.capture_static_shadows(root,light,Vector3.ZERO,3,64) or writer.open(PATH) != OK:
 		quit(1)
 		return
@@ -86,9 +93,23 @@ void main(){
  if(abs(determinant(frame)-1.)>.01 || length(centerUV-vec2(.25,.75))>.001 || abs(abs(centerOffset.x)-1.)>.001) discard;
  gl_FragData[0]=vec4(1.);gl_FragData[1]=vec4(0.);}
 """)
+	add("deferred.fsh","""
+/* RENDERTARGETS: 5 */
+uniform sampler2D colortex0;
+void main(){gl_FragColor=texture2D(colortex0,texcoord);}
+""")
+	add("gbuffers_water.vsh","void main(){gl_Position=ftransform();}")
+	add("gbuffers_water.fsh","""
+/* RENDERTARGETS: 3 */
+uniform sampler2D depthtex1, gaux2;
+void main(){
+ float z=texelFetch(depthtex1,ivec2(gl_FragCoord.xy),0).r;
+ gl_FragColor=vec4(texelFetch(gaux2,ivec2(gl_FragCoord.xy),0).r>.9 && z>gl_FragCoord.z && z<1. && gl_Fog.end>gl_Fog.start ? 1. : 0.);
+}
+""")
 	add("final.fsh","""
-uniform sampler2D colortex0, colortex12;
-void main(){gl_FragColor=vec4(texture2D(colortex12,texcoord).r,texture2D(colortex0,texcoord).r,0.,1.);}
+uniform sampler2D colortex0, colortex12, colortex3;
+void main(){gl_FragColor=vec4(texture2D(colortex12,texcoord).r,texture2D(colortex0,texcoord).r,texture2D(colortex3,texcoord).r,1.);}
 """)
 	writer.close()
 	fx.shadow_path = PATH
@@ -110,5 +131,5 @@ func verify(message: String, ok: bool):
 	for side in [-1,1]:
 		pixels.append(img.get_pixelv(Vector2i(root.get_camera_3d().unproject_position(Vector3(side,0,0)))))
 	print("MRT ",fx.terrain.layout_ids," textures ",fx.terrain.targets.size()," pixels ",pixels)
-	var correct: bool = fx.terrain.layout_ids == [12,0] and fx.terrain.targets.size() == 3
-	quit(0 if correct and pixels[0].r>.9 and pixels[0].g<.1 and pixels[1].r<.1 and pixels[1].g>.9 else 1)
+	var correct: bool = fx.terrain.layout_ids == [12,0,3] and fx.terrain.targets.size() == 4
+	quit(0 if correct and pixels[0].r>.9 and pixels[0].g<.1 and pixels[1].r<.1 and pixels[1].g>.9 and pixels[1].b>.9 and pixels[0].b<.1 else 1)

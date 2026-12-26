@@ -2,6 +2,8 @@
 
 [English](README.md) · Français
 
+[0.19.0 · Eau](WATER.md)
+
 [0.18.1 · Paramètres des shaders](SETTINGS.md) · `settings_panel.gd`
 
 [0.17.0 · Terrain et ombres](BRIDGE.md) · Complementary Reimagined / Unbound

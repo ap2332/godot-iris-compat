@@ -161,8 +161,19 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		summary = "Preview: final / colortex%d" % pack.final_input
 	if pack.bridge == "terrain":
 		var sequence := ["shadow"]
+		var late_stages := []
 		for label in ["skybasic","terrain","entities"] + terrain.AFTER_ENTITIES:
-			if label == "terrain" or terrain.layers.has(label): sequence.append("gbuffers_"+label)
+			if label != "terrain" and not terrain.layers.has(label): continue
+			if terrain.late and label in terrain.SORTED: late_stages.append("gbuffers_"+label)
+			else: sequence.append("gbuffers_"+label)
+		if terrain.late:
+			var stages := passes.keys()
+			var at := 0
+			while at < stages.size() and stages[at].begins_with("deferred"): at += 1
+			for stage in late_stages:
+				stages.insert(at,stage)
+				at += 1
+			summary = " → ".join(stages)
 		summary = " → ".join(sequence)+" → "+summary
 	if pack.bridge != "": summary += " / " + pack.bridge
 	if not pack.unhandled.is_empty(): summary += " (partial)"
@@ -174,6 +185,12 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 			ordered[stage] = passes[stage]
 			for id in pack.outputs[stage]: early[id] = 1 - early.get(id, 0)
 		elif 0 in pack.outputs[stage]: post_writes += 1
+	if pack.bridge == "terrain" and terrain.late:
+		for layer in terrain.layers.values():
+			for id in layer.scene_slots.values():
+				if id not in early or id in layer.writes:
+					call_deferred("emit_signal","loaded",layer.family+": missing or feedback deferred colortex"+str(id),false)
+					return
 	if early.get(0,0) == 1:
 		ordered["deferred_copy"] = _copy_source(pack, "deferred_copy")
 		early[0] = 0
@@ -431,7 +448,7 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					var key := StringName("color%d_%d_%d" % [view, id, sides[id]])
 					if not buffers.has_texture(&"iris", key):
 						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
-							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT if id == 0 else 0),
+							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT if id == 0 or (early and draw_terrain and terrain.late and id in terrain.layout_ids) else 0),
 							RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 					dest = buffers.get_texture(&"iris", key)
 				textures[id] = dest
@@ -456,6 +473,10 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 				rd.draw_list_draw(list,false,1,3)
 				rd.draw_list_end()
 			else: _dispatch(program, uniforms, size)
+		if early and draw_terrain and terrain.late and not terrain.draw_late(textures,sampler):
+			push_error("Deferred geometry draw failed")
+			enabled = false
+			return
 		if not early:
 			for id in history:
 				var dest := buffers.get_texture(&"iris", StringName("history%d_%d" % [view,id]))

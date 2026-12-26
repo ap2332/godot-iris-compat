@@ -277,11 +277,7 @@ func translate(text: String, stage := "copy") -> String:
 	text = re.sub(text, " ", true)
 	re.compile(r"\b(?:noperspective\s+)?(?:varying|in)\s+vec2\s+(?:texcoord|texCoord|texUV)\s*;")
 	text = re.sub(text, "", true)
-	for field in ["start", "end", "density", "scale", "color"]:
-		re.compile("\\bgl_Fog\\s*\\.\\s*" + field + "\\b")
-		if re.search(text):
-			var kind := "vec4" if field == "color" else "float"
-			text = "uniform " + kind + " irisFog_" + field + ";\n" + re.sub(text, "irisFog_" + field, true)
+	text = legacy_fog(text)
 	# GLSL 1.20 packs may define their own round overloads.
 	re.compile(r"\b(?:float|vec[234])\s+round\s*\(")
 	if re.search(text):
@@ -384,3 +380,12 @@ void main(){
  texCoord=texcoord; texUV=texcoord;
  irisMain();
 """ + store + "}\n"
+
+static func legacy_fog(text: String) -> String:
+	var re := RegEx.new()
+	for field in ["start", "end", "density", "scale", "color"]:
+		re.compile("\\bgl_Fog\\s*\\.\\s*" + field + "\\b")
+		if re.search(text):
+			var kind := "vec4" if field == "color" else "float"
+			text = "uniform " + kind + " irisFog_" + field + ";\n" + re.sub(text, "irisFog_" + field, true)
+	return text
