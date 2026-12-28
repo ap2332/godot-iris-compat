@@ -1,0 +1,8 @@
+{
+  "begin":"/* DRAWBUFFERS:6 */ void main(){gl_FragColor=vec4(.125);}",
+  "shadowcomp":"/* DRAWBUFFERS:0 */ uniform sampler2D colortex6; varying vec2 texcoord; void main(){gl_FragColor=texture2D(colortex6,texcoord)+vec4(.125);}",
+  "shadowcomp2":"/* DRAWBUFFERS:0 */ uniform sampler2D shadowcolor0; varying vec2 texcoord; void main(){gl_FragColor=texture2D(shadowcolor0,texcoord)+vec4(.125);}",
+  "prepare":"/* DRAWBUFFERS:6 */ uniform sampler2D shadowcolor0; varying vec2 texcoord; uniform float viewWidth; void main(){gl_FragColor=vec4(float(textureSize(shadowcolor0,0).x)!=viewWidth?texture2D(shadowcolor0,texcoord).r+.125:0.);}",
+  "deferred":"/* DRAWBUFFERS:5 */ uniform sampler2D colortex6; varying vec2 texcoord; void main(){gl_FragColor=texture2D(colortex6,texcoord);}",
+  "final":"uniform sampler2D colortex5; varying vec2 texcoord; void main(){gl_FragColor=abs(texture2D(colortex5,texcoord).r-.5)<.01?vec4(0.,1.,0.,1.):vec4(1.,0.,0.,1.);}"
+}

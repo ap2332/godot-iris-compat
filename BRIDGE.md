@@ -19,3 +19,18 @@ Run `godot --path <project> --script iris/shadow_image_test.gd` with this reposi
 ## Static inventory
 
 Run `godot --headless --path PROJECT --script res://iris/scan.gd -- DIRECTORY` with an absolute path to trusted archives. Each JSON line lists SHA-256, dimension, settings and source programs. `inventory.gd` accepts optional boolean switch defaults. This static scan does not claim compilation or execution. The renderer captures static shadows on request. Call `refresh_shadows` after a change to light direction or casters. It does not refresh on every frame.
+
+## Early fragment programs (0.21.0)
+
+Run `godot --path <project> --script res://iris/early_test.gd` with Forward+.
+The test uses `early.json`. It checks two sizes, removes one shadow pass,
+restores it, then rejects an unsupported compute program in strict mode.
+Set `trace_enabled` to inspect fullscreen submissions. Resource IDs identify
+textures, not pixels. The test checks the output pixel separately.
+
+`begin`, `shadowcomp`, and `prepare` run before the terrain bridge. Capture
+static shadows before loading a pack that uses `shadowcomp`. Repeat the
+capture and rebuild bindings when the light, casters, or shadow region change.
+This is not a per-frame shadow draw. Shadow outputs use indices 0 and 1 only.
+Strict mode checks stage inventory and unresolved conditions. It does not
+prove that all GLSL or all scene inputs are supported.

@@ -51,6 +51,7 @@ var late_camera := Transform3D.IDENTITY
 var images := {}
 var framebuffer: RID
 var pipeline: RID
+var resolved_program := ""
 var shader: RID
 var uniforms := {}
 var size := Vector2i.ZERO
@@ -73,9 +74,21 @@ func read_pair(zip: String, kind := "terrain", shared := [], plan_only := false)
 		var props := pack.archive.read_file("shaders/shaders.properties").get_string_from_utf8()
 		options.parse(props,"world0")
 		pack.resources.index_properties(props)
-	var base := "shaders/world0/gbuffers_"+family
-	if not pack.files.has(base+".vsh") and not pack.files.has(base+".fsh"):
-		base = "shaders/gbuffers_"+family
+	var base := ""
+	var chain := [family]
+	if family == "entities": chain.append_array(["textured_lit","textured","basic"])
+	for candidate in chain:
+		var key: String = "gbuffers_"+candidate
+		if options.disabled(key): continue
+		for root in ["shaders/world0/","shaders/"]:
+			if pack.files.has(root+key+".vsh") and pack.files.has(root+key+".fsh"):
+				base = root+key
+				resolved_program = key
+				break
+		if base!="": break
+	if base=="":
+		error = "No active pair for gbuffers_"+family
+		return false
 	for ext in ["vsh","fsh"]:
 		if plan_only and ext == "vsh": continue
 		var pp := preload("preprocess.gd").new()
@@ -164,7 +177,7 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 				return false
 			if label == "entities": entities = child
 			layers[label] = child
-			if not child.scene_slots.is_empty(): late = true
+			if label in SORTED and not child.scene_slots.is_empty(): late = true
 	if batches.is_empty():
 		error = "No eligible opaque triangle meshes"
 		return false
@@ -521,7 +534,7 @@ func _init_gpu() -> bool:
 						depth_slot = slot
 						depth_sampler = sampler
 						continue
-		if ids.is_empty() and family in SORTED and kind == "sampler2D":
+		if ids.is_empty() and kind == "sampler2D":
 			var id: int = {"gaux1":4,"gaux2":5,"gaux3":6,"gaux4":7}.get(key,-1)
 			if key.begins_with("colortex") and key.substr(8).is_valid_int(): id = key.substr(8).to_int()
 			if id >= 0 and id < 16:
@@ -559,6 +572,7 @@ func _bind_scene(depth: RID, scene := {}, linear := RID()) -> bool:
 		var bindings: Array[RDUniform] = pending_sets[i].duplicate()
 		if depth_slot >= 0: bindings.append(_binding(depth_slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[depth_sampler,depth]))
 		for slot in scene_slots:
+			if not scene.has(scene_slots[slot]): return false
 			bindings.append(_binding(slot,RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE,[linear,scene[scene_slots[slot]]]))
 		var id := UniformSetCacheRD.get_cache(shader,0,bindings)
 		if not id.is_valid(): return false
@@ -630,7 +644,13 @@ func _pipeline(fb: RID) -> bool:
 		if not pipeline.is_valid(): return false
 	return true
 
-func draw(res: Vector2i, camera: Transform3D, frame: Dictionary) -> bool:
+func draw(res: Vector2i, camera: Transform3D, frame: Dictionary, scene := {}, linear := RID()) -> bool:
+	scene = scene.duplicate()
+	if scene.has(-50): scene[0] = scene[-50]
+	if not _bind_scene(RID(),scene,linear): return false
+	for layer in layers.values():
+		if layer.family in SORTED and (late or layer.depth_slot >= 0): continue
+		if not layer._bind_scene(RID(),scene,linear): return false
 	if size != res:
 		if not _resize(res): return false
 		for layer in layers.values():

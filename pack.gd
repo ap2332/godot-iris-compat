@@ -28,6 +28,10 @@ var outputs := {}
 var disabled := []
 var unhandled := []
 var final_input := -1
+const SHADOW_COLOR := -60
+const PRE_COLOR := -50
+static func pre(stage: String) -> bool:
+	return stage.begins_with("begin") or stage.begins_with("shadowcomp") or stage.begins_with("prepare")
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> Dictionary:
 	error = ""
@@ -78,7 +82,7 @@ func read_passes(dimension: int) -> Dictionary:
 	var passes := {}
 	var stages := []
 	if final_input < 0:
-		for family in ["deferred", "composite"]:
+		for family in ["begin", "shadowcomp", "prepare", "deferred", "composite"]:
 			for i in 100:
 				stages.append(family if i == 0 else family + str(i))
 	stages.append("final")
@@ -123,7 +127,10 @@ func read_passes(dimension: int) -> Dictionary:
 		var generated := _scene_inputs()
 		if error != "": return {}
 		if generated != "":
-			var ordered := {"deferred_bridge":generated}
+			var ordered := {}
+			for stage in passes:
+				if pre(stage): ordered[stage] = passes[stage]
+			ordered.deferred_bridge = generated
 			ordered.merge(passes)
 			return ordered
 	return passes
@@ -271,6 +278,13 @@ func translate(text: String, stage := "copy") -> String:
 	elif stage == "final":
 		error = "Final must write scene color"
 		return ""
+	if stage.begins_with("shadowcomp"):
+		for i in ids.size():
+			if ids[i] > 1:
+				error = "Only shadowcolor0/1 supported"
+				return ""
+			ids[i] = SHADOW_COLOR - ids[i]
+	elif pre(stage) and 0 in ids: ids[ids.find(0)] = PRE_COLOR
 	outputs[stage] = ids
 	var re := RegEx.new()
 	re.compile(r"(?s)/\*.*?\*/|//[^\n]*")
@@ -319,6 +333,8 @@ func translate(text: String, stage := "copy") -> String:
 		var id: int = aliases.get(name, -99)
 		if name.begins_with("colortex") and name.substr(8).is_valid_int(): id = name.substr(8).to_int()
 		if name in supplied: id = supplied[name]
+		if name in ["shadowcolor","shadowcolor0","shadowcolor1"]: id = SHADOW_COLOR - int(name=="shadowcolor1")
+		if pre(stage) and id == 0: id = PRE_COLOR
 		if m.get_string(1) == "sampler2DShadow" and comparisons.has(name): id = comparisons[name]
 		if asset != -99: id = asset
 		if name == "irisNormalRoughness" and stage == "deferred_bridge": id = -5

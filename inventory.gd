@@ -34,7 +34,7 @@ static func scan(path: String, dimension := 0, switches := {}) -> Dictionary:
 		var rule: String = options.rules.get(key,"true")
 		if not enabled or options.disabled(key): reason = "disabled"
 		elif rule!="true" and options.defaults.get(rule.trim_prefix("!").strip_edges())==null: reason = "unknown"
-		elif stage not in ["vsh","fsh"] or key.begins_with("begin") or key.begins_with("prepare") or key.begins_with("shadowcomp"): reason = "unsupported"
+		elif stage not in ["vsh","fsh"]: reason = "unsupported"
 		programs.append({"file":file,"program":program,"stage":stage,"reason":reason})
 	archive.close()
 	return {"sha256":FileAccess.get_sha256(path),"dimension":dimension,"settings":switches,"programs":programs}

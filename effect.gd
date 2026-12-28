@@ -67,6 +67,12 @@ func refresh_shadows(scene: Node) -> bool:
 	return await shadow_capture.refresh(scene)
 
 var extra_values := {}
+var trace_enabled := false
+var trace: Array = []
+var strict := false
+var _terrain_frame := {}
+var _camera := Transform3D.IDENTITY
+var _pending_terrain := false
 
 ## Register before loading. Texture and sampler RIDs are borrowed, not owned.
 ## Use a comparison sampler for a sampler2DShadow declaration.
@@ -106,13 +112,24 @@ func _init() -> void:
 	access_resolved_depth = true
 
 func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
+	if strict:
+		var switches := {}
+		if settings and settings.path == path and settings.valid(overrides):
+			for key in overrides:
+				if overrides[key] in ["true","false"]: switches[key] = overrides[key] == "true"
+		var report := preload("inventory.gd").scan(path,dimension,switches)
+		for item in report.get("programs",[]):
+			if item.reason in ["unsupported","unknown"]:
+				loaded.emit(item.reason+": "+item.file,false)
+				return
 	var pack := Pack.new()
 	if settings and settings.path == path:
 		pack.settings = settings
 		pack.overrides = overrides.duplicate()
 	var bindings := {}
 	for name in external:
-		var slot := -100 - bindings.size()
+		var slot := -100 - pack.supplied.size()*2
+		if name in ["shadowcolor","shadowcolor0","shadowcolor1"]: slot = Pack.SHADOW_COLOR - int(name=="shadowcolor1")
 		pack.supplied[name] = slot
 		bindings[slot] = external[name]
 		if external[name].size() == 3:
@@ -125,12 +142,13 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 	var passes := pack.load_zip(path, preview_input, dimension)
 	if pack.bridge == "terrain":
 		for label in ["terrain"] + terrain.layers.keys():
-			if "gbuffers_"+label in pack.disabled:
+			var resolved: String = terrain.resolved_program if label=="terrain" else terrain.layers[label].resolved_program
+			if resolved in pack.disabled:
 				loaded.emit("Requested disabled geometry: "+label,false)
 				return
 		pack.unhandled.erase("gbuffers_terrain.fsh")
 		pack.unhandled.erase("shadow.fsh")
-		for label in terrain.layers: pack.unhandled.erase("gbuffers_"+label+".fsh")
+		for layer in terrain.layers.values(): pack.unhandled.erase(layer.resolved_program+".fsh")
 	if not pack.disabled.is_empty(): print("DISABLED ",path.get_file()," ",pack.disabled)
 	if preview_input < 0 and not pack.unhandled.is_empty():
 		print("OUTSIDE SUBSET ", path.get_file(), " | ", ", ".join(pack.unhandled))
@@ -181,7 +199,10 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 	var post_writes := 0
 	var ordered := {}
 	for stage: String in passes:
-		if stage.begins_with("deferred"):
+		if stage.begins_with("shadowcomp") and not shadow_capture:
+			call_deferred("emit_signal","loaded","shadowcomp requires a shadow capture",false)
+			return
+		if Pack.pre(stage) or stage.begins_with("deferred"):
 			ordered[stage] = passes[stage]
 			for id in pack.outputs[stage]: early[id] = 1 - early.get(id, 0)
 		elif 0 in pack.outputs[stage]: post_writes += 1
@@ -266,7 +287,7 @@ func _compile(passes: Dictionary, pack: RefCounted, bindings: Dictionary) -> voi
 		var block = pack.blocks[stage]
 		var ubo := RID()
 		if not block.fields.is_empty(): ubo = rd.uniform_buffer_create(block.bytes.size())
-		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings, stage.begins_with("deferred"), raster])
+		next.append([shader, pipeline, reads, pack.outputs[stage], block, ubo, bindings, Pack.pre(stage) or stage.begins_with("deferred"), raster, stage])
 		if stage == "depth" and need_opaque: next_opaque = next.back()
 	if not sampler.is_valid():
 		var state := RDSamplerState.new()
@@ -386,10 +407,10 @@ func _update_frame(data: RenderData, buffers: RenderSceneBuffersRD, size: Vector
 	}
 	if shadow_capture: values.merge(shadow_capture.values,true)
 	values.merge(extra_values,true)
-	if draw_terrain and not terrain.draw(size,camera,values):
-		push_error("Terrain draw failed")
-		enabled = false
-		return
+	_terrain_frame = values
+	_camera = camera
+	_pending_terrain = draw_terrain
+	trace.clear()
 	previous_view = Projection(camera.affine_inverse())
 	previous_projection = proj
 	previous_position = camera.origin
@@ -417,9 +438,6 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 		var sides := {}
 		if early:
 			textures[-1] = textures[-4]
-			if draw_terrain:
-				textures[Pack.TERRAIN_DEPTH] = terrain.targets.back()
-				for i in terrain.layout_ids.size(): textures[Pack.TERRAIN_BASE-i] = terrain.targets[i]
 			if needs_normals:
 				textures[-5] = buffers.get_texture_slice(&"forward_clustered", &"normal_roughness",view,0,1,1)
 		else:
@@ -429,17 +447,32 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 				if id != 0: textures[id] = buffers.get_texture(&"iris", StringName("color%d_%d_%d" % [view,id,sides[id]]))
 		for program in programs:
 			if program[7] != early: continue
+			var stage: String = program[9]
+			var extent := size
+			if stage.begins_with("shadowcomp"): extent = Vector2i.ONE * shadow_capture.size
+			if stage == "deferred_bridge" and draw_terrain:
+				if _pending_terrain:
+					_pending_terrain = false
+					if not terrain.draw(size,_camera,_terrain_frame,textures,sampler):
+						push_error("Terrain draw failed")
+						enabled = false
+						return
+				textures[Pack.TERRAIN_DEPTH] = terrain.targets.back()
+				for i in terrain.layout_ids.size(): textures[Pack.TERRAIN_BASE-i] = terrain.targets[i]
 			var uniforms: Array[RDUniform] = []
+			var reads := {}
+			var writes := {}
 			for id in program[2]:
 				var input := RDUniform.new()
 				input.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 				input.binding = uniforms.size()
-				if id in program[6]:
+				if id in program[6] and not textures.has(id):
 					input.add_id(program[6][id][1])
 					input.add_id(program[6][id][0])
 				else:
 					input.add_id(noise_sampler if id == -2 else (nearest if id in [-3,Pack.TERRAIN_DEPTH] else sampler))
 					input.add_id(textures[id])
+				if trace_enabled: reads[_channel(id)] = input.get_ids()[1].get_id()
 				uniforms.append(input)
 			for id in program[3]:
 				sides[id] = 1 - sides.get(id, 0)
@@ -449,9 +482,10 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 					if not buffers.has_texture(&"iris", key):
 						buffers.create_texture(&"iris", key, RenderingDevice.DATA_FORMAT_R32_SFLOAT if id == -1 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 							RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT if id == 0 or (early and draw_terrain and terrain.late and id in terrain.layout_ids) else 0),
-							RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+							RenderingDevice.TEXTURE_SAMPLES_1, extent, 1, 1, true, false)
 					dest = buffers.get_texture(&"iris", key)
 				textures[id] = dest
+				if trace_enabled: writes[_channel(id)] = dest.get_id()
 				if program[8]: continue
 				var output := RDUniform.new()
 				output.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
@@ -472,7 +506,8 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 				rd.draw_list_bind_uniform_set(list,bindings,0)
 				rd.draw_list_draw(list,false,1,3)
 				rd.draw_list_end()
-			else: _dispatch(program, uniforms, size)
+			else: _dispatch(program, uniforms, extent)
+			if trace_enabled: trace.append({"frame":frame,"sequence":trace.size(),"program":stage,"reads":reads,"writes":writes})
 		if early and draw_terrain and terrain.late and not terrain.draw_late(textures,sampler):
 			push_error("Deferred geometry draw failed")
 			enabled = false
@@ -481,6 +516,12 @@ func _run(buffers: RenderSceneBuffersRD, size: Vector2i, early: bool) -> void:
 			for id in history:
 				var dest := buffers.get_texture(&"iris", StringName("history%d_%d" % [view,id]))
 				rd.texture_copy(textures[id],dest,Vector3.ZERO,Vector3.ZERO,Vector3(size.x,size.y,1),0,0,0,0)
+
+func _channel(id: int) -> String:
+	if id in [Pack.SHADOW_COLOR,Pack.SHADOW_COLOR-1]: return "shadowcolor%d" % (Pack.SHADOW_COLOR-id)
+	if id == Pack.PRE_COLOR: return "colortex0"
+	if id >= 0: return "colortex%d" % id
+	return "slot%d" % id
 
 func _dispatch(program: Array, uniforms: Array[RDUniform], size: Vector2i) -> void:
 	var bindings := UniformSetCacheRD.get_cache(program[0], 0, uniforms)
