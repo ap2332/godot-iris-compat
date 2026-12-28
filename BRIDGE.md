@@ -15,3 +15,7 @@ Use `texture.gbuffers.gaux4=lib/mask.png` to supply a ZIP image. The path is rel
 ## GPU test
 
 Run `godot --path <project> --script iris/shadow_image_test.gd` with this repository at `res://iris`. The test makes a ZIP with a blue mask. Both stages must sample the mask. The test checks the shadow edge, alpha cutout and block ID changes. It needs no third-party pack.
+
+## Static inventory
+
+Run `godot --headless --path PROJECT --script res://iris/scan.gd -- DIRECTORY` with an absolute path to trusted archives. Each JSON line lists SHA-256, dimension, settings and source programs. `inventory.gd` accepts optional boolean switch defaults. This static scan does not claim compilation or execution. The renderer captures static shadows on request. Call `refresh_shadows` after a change to light direction or casters. It does not refresh on every frame.
