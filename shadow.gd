@@ -28,6 +28,9 @@ var capacity := 0
 const Stream = preload("instances.gd")
 var instances_data := Stream.new()
 var packet := []
+var skins := preload("skin_stream.gd").new()
+var palette: RID
+var initial_pose := PackedByteArray()
 var counts := PackedInt32Array()
 var persistent := []
 var cached_sets := {}
@@ -66,6 +69,8 @@ func refresh(scene: Node) -> bool:
 	if busy or extent <= 0: return false
 	busy = true
 	casters.clear()
+	vertices.clear()
+	skins = preload("skin_stream.gd").new()
 	capacity = 0
 	batches.clear()
 	materials.clear()
@@ -100,7 +105,13 @@ func refresh(scene: Node) -> bool:
 			batches.append([vertices.size(),group[color].size(),PackedFloat32Array([color.r,color.g,color.b,color.a,1/radius,1/radius,0.5/radius,vertices.size()]).to_byte_array(),color.a < 1.0])
 			vertices.append_array(group[color])
 	if vertices.is_empty(): vertices.resize(3) # Empty scene still clears maps.
-	if program: packet = instances_data.prepare(casters,maxi(1,capacity),view)
+	if program:
+		packet = instances_data.prepare(casters,maxi(1,capacity),view)
+		initial_pose = skins.pose()
+		if skins.error or initial_pose.is_empty():
+			push_error("Skin capture failed: "+skins.error)
+			busy = false
+			return false
 	RenderingServer.call_on_render_thread(_render)
 	var success: bool = await finished
 	if not program: materials.clear()
@@ -142,7 +153,8 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 			vertices.append_array(packed)
 			var tex := mat.albedo_texture if mat else null
 			if tex: materials.append(tex)
-			var pc := PackedFloat32Array([color.r,color.g,color.b,color.a,capacity,1/extent,.5/extent,first])
+			var skin := skins.append(obj,arrays,count)
+			var pc := PackedFloat32Array([color.r,color.g,color.b,color.a,capacity,1/extent,.5/extent,first,skin.x,skin.y,0.,0.])
 			batches.append([first,count,pc.to_byte_array(),color.a < 1.,tex.get_rid() if tex else RID(),casters.size()])
 			continue
 		var group: Dictionary = groups[1 if color.a < 1.0 else 0]
@@ -160,7 +172,7 @@ func _texture(depth: bool) -> RID:
 	fmt.width = size
 	fmt.height = size
 	fmt.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if depth else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
-	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if depth else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
+	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if depth else RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)
 	var tex := rd.texture_create(fmt, RDTextureView.new())
 	owned.append(tex)
 	return tex
@@ -193,14 +205,17 @@ func stream() -> bool:
 	if busy or not program or cached_sets.is_empty(): return false
 	var update := instances_data.delta()
 	if update.is_empty(): return false
+	var pose := skins.pose() if skins.size else PackedByteArray()
+	if skins.size and pose.is_empty(): return false
 	busy = true
-	RenderingServer.call_on_render_thread(_redraw.bind(update))
+	RenderingServer.call_on_render_thread(_redraw.bind(update,pose))
 	var success: bool = await finished
 	busy = false
 	return success
 
-func _redraw(update: Array):
+func _redraw(update: Array, pose: PackedByteArray):
 	var ok := instances_data.apply(rd,transforms,counts,update)
+	if ok and not pose.is_empty(): ok = rd.buffer_update(palette,0,pose.size(),pose) == OK
 	for layer in [1,0]:
 		if ok: ok = _pass(cached_sets,framebuffers[layer],layer == 1)
 	call_deferred("emit_signal","finished",ok)
@@ -230,6 +245,21 @@ func _draw() -> bool:
 		instances.binding = 6
 		instances.add_id(transforms)
 		var state_bindings: Array[RDUniform] = [u,instances]
+		if skins.weights.is_empty(): skins.weights.resize(2)
+		var influences := skins.weights.to_byte_array()
+		skins.weights.clear()
+		for binding in [4,5]:
+			var payload := influences if binding == 4 else initial_pose
+			var handle := rd.storage_buffer_create(payload.size(),payload)
+			if not handle.is_valid(): return false
+			if binding == 5: palette = handle
+			persistent.append(handle)
+			var storage := RDUniform.new()
+			storage.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+			storage.binding = binding
+			storage.add_id(handle)
+			state_bindings.append(storage)
+		initial_pose.clear()
 		for slot in program.blocks:
 			var bytes: PackedByteArray = program.blocks[slot].encode(values)
 			if not state_buffers.has(slot):
@@ -324,7 +354,7 @@ func _pass(sets: Dictionary, fb: RID, opaque: bool) -> bool:
 		var n := counts[batch[5]] if program else 1
 		if n == 0: continue
 		rd.draw_list_bind_uniform_set(list,sets[batch[4] if program else RID()],0)
-		rd.draw_list_set_push_constant(list,batch[2],32)
+		rd.draw_list_set_push_constant(list,batch[2],batch[2].size())
 		rd.draw_list_draw(list,false,n,batch[1])
 	rd.draw_list_end()
 	return true

@@ -15,6 +15,8 @@ var instance_buffer: RID
 var light: RID
 var counts := PackedInt32Array()
 var initial: Array
+var skins := preload("skin_stream.gd").new()
+var palette: RID
 var entities: RefCounted
 var layers := {}
 var family := "terrain"
@@ -181,7 +183,11 @@ func setup(scene: Node, zip: String, capture: RefCounted, kind := "terrain", sha
 	if batches.is_empty():
 		error = "No eligible opaque triangle meshes"
 		return false
+	if skins.error:
+		error = skins.error
+		return false
 	initial = instances_data.prepare(groups,capacity)
+	initial.append(skins.pose())
 	RenderingServer.call_on_render_thread(_upload)
 	return await ready
 
@@ -316,7 +322,8 @@ vec3 at_midBlock;
 layout(std430,set=0,binding=0) readonly buffer MeshData { Point points[]; };
 struct Instance { mat4 model; vec4 tint; };
 layout(std430,set=0,binding=6) readonly buffer Instances { Instance bodies[]; };
-layout(push_constant) uniform Start { ivec4 index; } draw;
+layout(push_constant) uniform Start { ivec4 index; ivec4 skin; } draw;
+""" + preload("skin_stream.gd").GLSL + """
 vec4 irisVertex, irisColor, irisMultiTexCoord0, irisMultiTexCoord1, mc_Entity;
 vec3 irisNormal;
 #define irisProjectionMatrix gbufferProjection
@@ -334,6 +341,7 @@ void main(){
  irisDrawEntity=draw.index.y;
  Point p=points[gl_VertexIndex+draw.index.x];
  Instance body=bodies[draw.index.z+gl_InstanceIndex];
+ if(draw.skin.y>0) body.model=body.model*irisDeform(draw.skin.xy);
  irisVertex=body.model*vec4(p.posId.xyz,1.);
  irisVertex.xyz-=cameraPosition;
  mc_Entity=vec4(p.posId.w,0.,0.,0.);
@@ -429,10 +437,16 @@ func _surface(obj: GeometryInstance3D, mesh: Mesh, i: int):
 	var maps := {"albedo":mat.albedo_texture if mat else null,
 		"normals":obj.get_meta("iris_normals") if obj.has_meta("iris_normals") else (mat.normal_texture if mat else null),
 		"specular":obj.get_meta("iris_specular") if obj.has_meta("iris_specular") else null}
-	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,clampi(int(obj.get_meta("iris_emission",0)),0,15)]).to_byte_array(),count,maps,groups.size()])
+	var skin := skins.append(obj,a,count)
+	batches.append([PackedInt32Array([start,int(obj.get_meta("iris_entity_id",0)),capacity,clampi(int(obj.get_meta("iris_emission",0)),0,15),skin.x,skin.y,0,0]).to_byte_array(),count,maps,groups.size()])
 
 func snapshot() -> Array:
-	return instances_data.delta()
+	var changes := instances_data.delta()
+	if not changes.is_empty() and skins.size:
+		var pose := skins.pose()
+		if pose.is_empty(): return []
+		changes.append(pose)
+	return changes
 
 func stream() -> bool:
 	var packet := snapshot()
@@ -447,6 +461,7 @@ func stream() -> bool:
 func _apply(packet: Array, updates: Dictionary):
 	if not instances_data.apply(rd,instance_buffer,counts,packet): push_error("Instance upload failed")
 	elif family in SORTED: _positions(packet[0],instances_data.base)
+	if packet.size()>2 and rd.buffer_update(palette,0,packet[2].size(),packet[2]) != OK: push_error("Bone upload failed")
 	for label in updates: layers[label]._apply(updates[label],{})
 
 func _upload():
@@ -482,6 +497,16 @@ func _init_gpu() -> bool:
 	if family in SORTED:
 		centers.resize(capacity)
 		_positions(initial[0],0)
+	if skins.weights.is_empty(): skins.weights.resize(2)
+	for binding in [4,5]:
+		var payload: PackedByteArray = skins.weights.to_byte_array() if binding==4 else initial[2]
+		if payload.is_empty(): return false
+		var handle := rd.storage_buffer_create(payload.size(),payload)
+		if not handle.is_valid(): return false
+		owned.append(handle)
+		if binding==5: palette = handle
+		common.append(_binding(binding,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[handle]))
+	skins.weights.clear()
 	initial.clear()
 	common.append(_binding(6,RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER,[instance_buffer]))
 	for slot in blocks:
@@ -744,14 +769,14 @@ func _issue(list: int, camera := Transform3D.IDENTITY):
 				rd.draw_list_bind_uniform_set(list,previous,0)
 			var push: PackedByteArray = batch[0].duplicate()
 			push.encode_s32(8,item[3])
-			rd.draw_list_set_push_constant(list,push,16)
+			rd.draw_list_set_push_constant(list,push,push.size())
 			rd.draw_list_draw(list,false,1,batch[1])
 		return
 	for batch in batches:
 		var n := counts[batch[3]]
 		if n == 0: continue
 		rd.draw_list_bind_uniform_set(list,batch[4],0)
-		rd.draw_list_set_push_constant(list,batch[0],16)
+		rd.draw_list_set_push_constant(list,batch[0],batch[0].size())
 		rd.draw_list_draw(list,false,n,batch[1])
 
 func _notification(what: int):

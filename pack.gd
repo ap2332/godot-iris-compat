@@ -380,10 +380,16 @@ vec2 texcoord, texCoord, texUV;
 		text = re.sub(text,"irisColor0",true).replace("gl_FragColor","irisColor0")
 		re.compile(r"\bvoid\s+main\s*\(")
 		return header + re.sub(text,"void irisMain(") + "\nvoid main(){irisMain();irisFinal=" + named.get(0,"irisColor0") + ";}\n"
+	# A single invalid HDR sample can contaminate entire bloom tiles or history.
+	header += """
+vec4 irisFiniteHalf(vec4 value) {
+ return mix(clamp(value, vec4(-65504.), vec4(65504.)), vec4(0.), isnan(value));
+}
+"""
 	var store := ""
 	for i in ids.size():
 		header += "layout(set=0,binding=%d,rgba16f) uniform writeonly image2D irisOutput%d;\nvec4 irisColor%d = vec4(0.,0.,0.,1.);\n" % [reads.size()+i, i, i]
-		store += "imageStore(irisOutput%d,pixel,%s);\n" % [i,named.get(i,"irisColor%d" % i)]
+		store += "imageStore(irisOutput%d,pixel,irisFiniteHalf(%s));\n" % [i,named.get(i,"irisColor%d" % i)]
 		re.compile("\\bgl_FragData\\s*\\[\\s*%d\\s*\\]" % i)
 		text = re.sub(text, "irisColor%d" % i, true)
 	re.compile(r"\bvoid\s+main\s*\(")

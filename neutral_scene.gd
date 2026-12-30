@@ -38,7 +38,14 @@ func _apply(obj: Node) -> void:
 		obj.hide()
 	elif obj is GeometryInstance3D:
 		obj.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-		if obj is GPUParticles3D or obj is CPUParticles3D: stats.particles += 1
+		if obj is GPUParticles3D or obj is CPUParticles3D:
+			stats.particles += 1
+			# Keep the emission, blend mode and alpha ramp of effect sprites.
+			if obj.material_override is BaseMaterial3D:
+				var particle := obj.material_override.duplicate() as BaseMaterial3D
+				particle.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				obj.material_override = particle
+			return
 		if obj.material_override:
 			obj.material_override = _material(obj.material_override)
 		elif obj is MeshInstance3D and obj.mesh:

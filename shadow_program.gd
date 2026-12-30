@@ -115,22 +115,24 @@ layout(std430,set=0,binding=0) readonly buffer Geometry { float xyz[]; };
 struct Body { mat4 model; vec4 tint; };
 layout(std430,set=0,binding=6) readonly buffer Bodies { Body bodies[]; };
 vec4 irisTint;
-layout(push_constant) uniform State { vec4 color; vec4 scale; } state;
+layout(push_constant) uniform State { vec4 color; vec4 scale; vec4 skin; } state;
+""" + preload("skin_stream.gd").GLSL + """
 vec4 irisUV, mc_Entity, mc_midTexCoord, irisLight;
 vec3 irisNormal, at_midBlock;
 vec4 irisTransform(){
  int i = 6*(gl_VertexIndex+int(state.scale.w));
- vec4 p=bodies[gl_InstanceIndex+int(state.scale.x)].model*vec4(xyz[i],xyz[i+1],xyz[i+2],1.);
+ vec4 p=bodies[gl_InstanceIndex+int(state.scale.x)].model*irisPose*vec4(xyz[i],xyz[i+1],xyz[i+2],1.);
  return vec4(p.xy*state.scale.y,-2.*p.z*state.scale.z,1.);
 }
 """ + re.sub(text,"mat4(1.)",true) + """
 void main(){
  int i = 6*(gl_VertexIndex+int(state.scale.w));
+ irisPose=irisDeform(ivec2(state.skin.xy));
  irisTint=state.color*bodies[gl_InstanceIndex+int(state.scale.x)].tint;
  irisUV=vec4(xyz[i+3],xyz[i+4],0.,1.);
  mc_Entity=vec4(xyz[i+5],0.,0.,0.);
 #ifdef EXTENDED
- mat3 basis=mat3(bodies[gl_InstanceIndex+int(state.scale.x)].model);
+ mat3 basis=mat3(bodies[gl_InstanceIndex+int(state.scale.x)].model*irisPose);
  irisNormal=normalize(transpose(inverse(basis))*vec3(xyz[i+6],xyz[i+7],xyz[i+8]));
  mc_midTexCoord=vec4(xyz[i+9],xyz[i+10],0.,1.);
  at_midBlock=vec3(xyz[i+13],xyz[i+14],xyz[i+15]);
