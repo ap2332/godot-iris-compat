@@ -1,4 +1,4 @@
-# ![2332's Godot-Iris Compat Layer](docs/assets/2332s-wordmark-white.svg)
+# ![Godot Iris Shaderpack Compat Layer](docs/assets/godot-iris-shaderpack-compat-layer.svg)
 
 [English](README.md) · Nederlands
 
