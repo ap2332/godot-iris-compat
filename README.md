@@ -158,3 +158,9 @@ The terrain path now links the original final.vsh (texUV/ftransform profile) to 
 Run from the host project:
 
     godot --path . --script iris/special_test.gd -- /absolute/path/to/miniature-shader.zip
+
+### 0.22.0 · Host integration
+
+Use `neutral_scene.gd` only in a disposable scene. It turns off light nodes and GI. It makes copies of standard materials without lighting. It does not replace custom shaders. The changes last for the life of the scene.
+
+The shadow adapter accepts `vec3 at_midBlock`. Set `iris_block_center` in local coordinates. The default is the mesh bounds center. The fullscreen linker can copy numeric uniforms and inline simple local assignments. It cannot link arbitrary vertex code. With `dry_terrain_only`, set `vacant_targets` only for known empty, zero-clear attachments. Do not assume that different packs use the same channel for the same data.

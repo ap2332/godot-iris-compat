@@ -20,6 +20,7 @@ var previous_projection := Projection()
 var opaque_program := []
 ## Only opt in for fully opaque, dry terrain scenes without entity programs.
 var dry_terrain_only := false
+var vacant_targets: Array[int] = []
 var clear_targets := []
 var history := []
 var active_textures := []
@@ -140,6 +141,10 @@ func load_zip(path: String, preview_input := -1, dimension := 0) -> void:
 		pack.terrain_ids = terrain.layout_ids.duplicate()
 		pack.raster_sky = terrain.layers.has("skybasic")
 	var passes := pack.load_zip(path, preview_input, dimension)
+	if dry_terrain_only and pack.raster_terrain:
+		for id in vacant_targets:
+			if id > 0 and id < 16 and id not in pack.persistent and id not in pack.terrain_ids and id not in pack.empty_channels:
+				pack.empty_channels.append(id)
 	if pack.bridge == "terrain":
 		for label in ["terrain"] + terrain.layers.keys():
 			var resolved: String = terrain.resolved_program if label=="terrain" else terrain.layers[label].resolved_program

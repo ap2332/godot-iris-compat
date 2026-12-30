@@ -118,11 +118,12 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 		var points: PackedVector3Array = transform * arrays[Mesh.ARRAY_VERTEX]
 		var indices = arrays[Mesh.ARRAY_INDEX]
 		if program:
-			var stride := 5 if program.extended else 2
+			var stride := 6 if program.extended else 2
 			var first := vertices.size()/stride
 			var count: int = points.size() if indices == null or indices.is_empty() else indices.size()
 			var uv = arrays[Mesh.ARRAY_TEX_UV]
 			var id := float(obj.get_meta("iris_block_id",0))
+			var center: Vector3 = transform * Vector3(obj.get_meta("iris_block_center",mesh.get_aabb().get_center()))
 			var packed := PackedVector3Array()
 			packed.resize(count*stride)
 			var mid: Vector2 = obj.get_meta("iris_mid_uv",Vector2(.5,.5))
@@ -135,7 +136,9 @@ func _append(groups: Array, obj: GeometryInstance3D, mesh: Mesh, transform: Tran
 				if program.extended:
 					packed[stride*j+2] = arrays[Mesh.ARRAY_NORMAL][idx] if arrays[Mesh.ARRAY_NORMAL] != null else Vector3.UP
 					packed[stride*j+3] = Vector3(mid.x,mid.y,light.x)
-					packed[stride*j+4] = Vector3(light.y,0,0)
+					var mid_block := (center-points[idx])*64.0
+					packed[stride*j+4] = Vector3(light.y,mid_block.x,mid_block.y)
+					packed[stride*j+5] = Vector3(mid_block.z,0,0)
 			vertices.append_array(packed)
 			var tex := mat.albedo_texture if mat else null
 			if tex: materials.append(tex)
